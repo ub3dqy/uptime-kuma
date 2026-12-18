@@ -3,7 +3,6 @@
         <div class="ws-heading-row">
             <div>
                 <h2>{{ $t("premiumTrackingTitle") }}</h2>
-                <p class="ws-subtitle">{{ $t("premiumTrackingHelp") }}</p>
             </div>
             <WorkspaceIcon name="activity" />
         </div>

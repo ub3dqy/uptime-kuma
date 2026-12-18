@@ -109,6 +109,42 @@ describe("SMTP dependency compatibility", () => {
         assert.ok(!received.messages[0].includes("Bcc:"));
     });
 
+    test("quoted names, multiple addresses and Bcc-only delivery preserve exact recipients", async (context) => {
+        const { port, received } = await localSmtp(context);
+        const config = { smtpHost: "127.0.0.1", smtpPort: port, smtpFrom: '"Status Team" <alerts@example.invalid>' };
+        const smtp = new SMTP();
+        await smtp.send({
+            ...config,
+            smtpTo: '"Team, Ops" <oncall+1@example.invalid>, Support <support@example.invalid>',
+            smtpCC: "copy@example.invalid;owner@example.invalid",
+        }, "First");
+        await smtp.send({ ...config, smtpBCC: "private@example.invalid" }, "Second");
+        assert.deepEqual(received.recipients.sort(), [
+            "<copy@example.invalid>", "<oncall+1@example.invalid>", "<owner@example.invalid>",
+            "<private@example.invalid>", "<support@example.invalid>",
+        ]);
+        assert.match(received.messages[0], /From: Status Team <alerts@example.invalid>/);
+        assert.ok(!received.messages[1].includes("private@example.invalid"));
+    });
+
+    test("ambiguous mailboxes and routing headers are rejected before creating a transport", async (context) => {
+        const create = context.mock.method(require("nodemailer"), "createTransport", () => assert.fail("SMTP called"));
+        const config = { smtpFrom: "notify@example.invalid", smtpTo: "team@example.invalid" };
+        for (const patch of [
+            { smtpFrom: "sender@example.invalid, other@example.invalid" },
+            { smtpTo: "name@example.invalid @example.test" },
+            { smtpCC: "name(comment).team@example.invalid" },
+            { smtpBCC: "name@example.invalid\r\n" },
+            { smtpTo: "" },
+            { smtpAdditionalHeaders: '{"Bcc":"copy@example.invalid"}' },
+            { smtpAdditionalHeaders: '{"X-Note":"one\\ntwo"}' },
+            { smtpAdditionalHeaders: '{"X-Note":{"prepared":true,"value":"one"}}' },
+        ]) {
+            await assert.rejects(new SMTP().send({ ...config, ...patch }, "Testing"), /SMTP/);
+        }
+        assert.equal(create.mock.callCount(), 0);
+    });
+
     test("SMTP monitor verifies ordinary connections and refuses required STARTTLS when absent", async (context) => {
         const { port } = await localSmtp(context);
         const monitor = new SMTPMonitorType();

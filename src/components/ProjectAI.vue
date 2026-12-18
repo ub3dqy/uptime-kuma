@@ -1,224 +1,334 @@
 <template>
-    <section class="ws-project-panel" data-testid="project-ai">
+    <section class="ws-project-panel pm-ai-settings" data-testid="project-ai">
         <div class="ws-heading-row">
-            <div v-if="!guided">
-                <h2>{{ $t("projectPersonalAI") }}</h2>
-                <p class="ws-subtitle">{{ $t("projectAIReadOnly") }}</p>
-            </div>
+            <h2 v-if="!guided">{{ $t("projectPersonalAI") }}</h2>
             <span class="ws-project-badge">{{ $t(`projectAIState_${settings.state || "off"}`) }}</span>
         </div>
-        <p v-if="guided" class="ws-channel-note">{{ $t("projectAIConnectHelp") }}</p>
         <p v-if="error" class="ws-form-error" role="alert">{{ $t(error) }}</p>
         <p v-if="notice" class="ws-test-state" role="status">{{ $t(notice) }}</p>
-        <p v-if="worker?.enabled" class="ws-channel-note" role="status" data-testid="project-ai-worker">
-            {{ $t(worker.connected ? "projectAIWorkerConnected" : "projectAIWorkerUnavailable") }}
-            <span v-if="worker.label">· {{ worker.label }}</span>
-        </p>
-        <p v-if="anthropicWorkerOld" class="ws-channel-note" role="status">
-            {{ $t("projectAIWorkerNeedsUpdate") }}
-        </p>
-        <form
-            v-if="canConfigure && loaded"
-            class="ws-project-ai-form"
-            @submit.prevent="save"
-            @input="dirty = true"
-            @change="dirty = true"
-        >
-            <div class="ws-wizard-fields">
-                <label>
-                    {{ $t("projectAIMode") }}
-                    <select
-                        v-model="form.mode"
-                        class="form-select"
-                        :aria-label="$t('projectAIMode')"
-                        @change="chooseConnection"
-                    >
-                        <option value="off">{{ $t("projectAIWithout") }}</option>
-                        <option value="api">{{ $t("projectAIOpenAIKey") }}</option>
-                        <option value="subscription">{{ $t("projectAIChatGPTPlan") }}</option>
-                        <option value="anthropic">{{ $t("projectAIAnthropic") }}</option>
-                    </select>
-                </label>
-                <label v-if="keyMode">
-                    {{ $t("projectAIKey") }}
-                    <input
-                        v-model="apiKey"
-                        :aria-label="$t('projectAIKey')"
-                        type="password"
-                        class="form-control"
-                        autocomplete="new-password"
-                        maxlength="4096"
-                        spellcheck="false"
-                        name="provider-api-key"
-                        :required="!sameConnection || !settings.hasSecret"
-                        :placeholder="sameConnection && settings.hasSecret ? $t('stage2KeepSecret') : ''"
-                    />
-                    <small>{{ $t("projectAIKeyHelp") }}</small>
-                </label>
-                <p v-if="keyMode" class="ws-channel-note">
-                    <span v-if="form.mode === 'anthropic'" class="d-block mb-1">{{ $t("projectAIClaudePlanHelp") }}</span>
-                    <a
-                        :href="
-                            form.mode === 'anthropic'
-                                ? 'https://platform.claude.com/settings/keys'
-                                : 'https://platform.openai.com/api-keys'
-                        "
-                        target="_blank"
-                        rel="noopener noreferrer"
-                    >
-                        {{ $t(form.mode === "anthropic" ? "projectAIGetClaudeKey" : "projectAIGetOpenAIKey") }}
-                    </a>
-                </p>
-                <label v-if="sameConnection && settings.models?.length && form.mode !== 'off'">
-                    {{ $t("projectAIModel") }}
-                    <select v-model="form.model" class="form-select" :aria-label="$t('projectAIModel')">
-                        <option value="">{{ $t("projectAIChooseModel") }}</option>
-                        <option v-for="model in settings.models || []" :key="model.id" :value="model.id">
-                            {{ model.label }}
-                        </option>
-                    </select>
-                </label>
-            </div>
-            <p v-if="sameConnection && settings.hasSecret && !settings.models?.length" class="ws-channel-note">
-                {{ $t("projectAILoadCatalogHint") }}
-            </p>
-            <p
-                v-if="sameConnection && settings.models?.length && settings.state !== 'verified'"
-                class="ws-channel-note"
+        <ProjectAIAutomation
+            v-if="!guided && canConfigure && loaded"
+            :key="`${projectId}-${settings.revision}-${publicState.projectRevision}`"
+            :project-id="projectId"
+            :connected="settings.state === 'verified'"
+        />
+        <details v-if="!guided || jobs.length" class="pm-fold pm-ai-history" data-testid="project-ai-history">
+            <summary>
+                {{ $t("projectAIHistory") }}
+                <small v-if="latestRun" class="ws-channel-note">{{ $t(`projectAIJob_${latestRun.status}`) }}</small>
+            </summary>
+            <p v-if="!jobs.length" class="ws-channel-note">{{ $t("projectAINoHistory") }}</p>
+            <article
+                v-for="job in jobs"
+                :key="job.id"
+                class="ws-project-ai-result"
+                :class="{ 'pm-job-working': ['queued', 'running'].includes(job.status) }"
+                :data-testid="`ai-job-${job.id}`"
             >
-                {{ $t("projectAIChooseTestHint") }}
+                <div class="ws-heading-row">
+                    <strong>
+                        {{
+                            $t(
+                                job.kind === "probe"
+                                    ? "projectAIProbe"
+                                    : job.kind === "recovery"
+                                      ? "projectRecoveryAIProposal"
+                                      : job.kind === "code_patch"
+                                        ? "codeRecoveryTitle"
+                                        : job.kind === "code_review"
+                                          ? "codeRecoveryReviewTitle"
+                                          : job.kind === "code_select"
+                                            ? "codeRecoveryStatus_selecting"
+                                            : "projectAIDiagnosis"
+                            )
+                        }}
+                    </strong>
+                    <span>{{ $t(`projectAIJob_${job.status}`) }}</span>
+                </div>
+                <p class="ws-channel-note">
+                    {{ formatTime(job.createdAt) }}
+                    <span v-if="job.trigger === 'automatic'">· {{ $t("premiumAutoTrigger") }}</span>
+                    <span v-if="job.monitorID">· #{{ job.monitorID }}</span>
+                </p>
+                <p v-if="job.errorCode" role="status">{{ $t(`projectAIError_${job.errorCode}`) }}</p>
+                <router-link
+                    v-if="['code_select', 'code_patch', 'code_review'].includes(job.kind)"
+                    :to="`/projects/${projectId}?section=recovery&check=${job.monitorID}`"
+                    @click="$emit('open-recovery', job.monitorID)"
+                >
+                    {{ $t("codeRecoveryOpenDetails") }}
+                </router-link>
+                <button
+                    v-if="
+                        canDiagnose &&
+                        ['queued', 'running'].includes(job.status) &&
+                        (canConfigure || job.kind !== 'probe')
+                    "
+                    class="ws-button ws-button-quiet"
+                    :disabled="busy"
+                    @click="cancel(job.id)"
+                >
+                    {{ $t("Cancel") }}
+                </button>
+                <div v-if="job.result">
+                    <h4>{{ $t("projectAIFacts") }}</h4>
+                    <ul>
+                        <li v-for="(fact, index) in job.result.facts" :key="index">{{ fact }}</li>
+                    </ul>
+                    <h4>{{ $t("projectAIHypotheses") }}</h4>
+                    <ul>
+                        <li v-for="(hypothesis, index) in job.result.hypotheses" :key="index">
+                            {{ hypothesis.explanation }}
+                            <small>({{ $t(`projectAIConfidence_${hypothesis.confidence}`) }})</small>
+                        </li>
+                    </ul>
+                    <h4>{{ $t("projectAINextSteps") }}</h4>
+                    <ol>
+                        <li v-for="(step, index) in job.result.nextSteps" :key="index">{{ step }}</li>
+                    </ol>
+                    <h4>{{ $t("projectAILimitations") }}</h4>
+                    <ul>
+                        <li v-for="(limitation, index) in job.result.limitations" :key="index">{{ limitation }}</li>
+                    </ul>
+                </div>
+                <p v-if="job.usage" class="ws-channel-note">
+                    {{
+                        $t("projectAITokenUsage", {
+                            input: job.usage.input_tokens ?? "—",
+                            output: job.usage.output_tokens ?? "—",
+                        })
+                    }}
+                    · {{ $t("projectAICostUnknown") }}
+                </p>
+                <p v-if="['uncertain', 'cancelled', 'failed'].includes(job.status)" class="ws-channel-note">
+                    {{ $t("projectAIUncertainCost") }}
+                </p>
+            </article>
+        </details>
+        <details v-if="canConfigure && loaded" class="pm-fold" :open="settings.state !== 'verified'">
+            <summary>
+                {{ $t("assistantConnection") }}
+                <span v-if="settings.state === 'verified' && settings.model" class="ws-channel-note">
+                    {{ settings.model }}
+                </span>
+            </summary>
+            <p v-if="worker?.enabled" class="ws-channel-note" role="status" data-testid="project-ai-worker">
+                {{ $t(worker.connected ? "projectAIWorkerConnected" : "projectAIWorkerUnavailable") }}
+                <span v-if="worker.label">· {{ worker.label }}</span>
             </p>
-            <details v-if="form.mode !== 'off'" class="ws-evidence-history">
-                <summary>{{ $t("projectAIExtraSettings") }}</summary>
-                <div class="ws-wizard-fields mt-3">
+            <p v-if="anthropicWorkerOld" class="ws-channel-note" role="status">
+                {{ $t("projectAIWorkerNeedsUpdate") }}
+            </p>
+            <form
+                v-if="canConfigure && loaded"
+                class="ws-project-ai-form"
+                @submit.prevent="save"
+                @input="dirty = true"
+                @change="dirty = true"
+                @invalid.capture="revealField"
+            >
+                <div class="ws-wizard-fields">
                     <label>
-                        {{ $t("projectAIDailyRequests") }}
-                        <input
-                            v-model.number="form.dailyLimit"
-                            type="number"
-                            min="1"
-                            max="1000"
-                            class="form-control"
-                            required
-                        />
-                    </label>
-                    <label v-if="form.mode !== 'off'">
-                        {{ $t("projectAITimeLimit") }}
-                        <input
-                            v-model.number="form.timeoutSeconds"
-                            type="number"
-                            min="10"
-                            max="120"
-                            class="form-control"
-                            required
-                        />
+                        {{ $t("projectAIMode") }}
+                        <select
+                            v-model="form.mode"
+                            class="form-select"
+                            :aria-label="$t('projectAIMode')"
+                            @change="chooseConnection"
+                        >
+                            <option value="off">{{ $t("projectAIWithout") }}</option>
+                            <option value="api">{{ $t("projectAIOpenAIKey") }}</option>
+                            <option value="subscription">{{ $t("projectAIChatGPTPlan") }}</option>
+                            <option value="anthropic">{{ $t("projectAIAnthropic") }}</option>
+                        </select>
                     </label>
                     <label v-if="keyMode">
-                        {{ $t("projectAIAnswerLimit") }}
+                        {{ $t("projectAIKey") }}
                         <input
-                            v-model.number="form.maxOutputTokens"
-                            type="number"
-                            min="256"
-                            max="8192"
+                            v-model="apiKey"
+                            :aria-label="$t('projectAIKey')"
+                            type="password"
                             class="form-control"
-                            required
+                            autocomplete="new-password"
+                            maxlength="4096"
+                            spellcheck="false"
+                            name="provider-api-key"
+                            :required="!sameConnection || !settings.hasSecret"
+                            :placeholder="sameConnection && settings.hasSecret ? $t('stage2KeepSecret') : ''"
                         />
+                        <small>{{ $t("projectAIKeyHelp") }}</small>
+                    </label>
+                    <p v-if="keyMode" class="ws-channel-note">
+                        <span v-if="form.mode === 'anthropic'">{{ $t("projectAIClaudePlanHelp") }}</span>
+                        <a
+                            :href="
+                                form.mode === 'anthropic'
+                                    ? 'https://platform.claude.com/settings/keys'
+                                    : 'https://platform.openai.com/api-keys'
+                            "
+                            target="_blank"
+                            rel="noopener noreferrer"
+                        >
+                            {{ $t(form.mode === "anthropic" ? "projectAIGetClaudeKey" : "projectAIGetOpenAIKey") }}
+                        </a>
+                    </p>
+                    <label v-if="sameConnection && settings.models?.length && form.mode !== 'off'">
+                        {{ $t("projectAIModel") }}
+                        <select v-model="form.model" class="form-select" :aria-label="$t('projectAIModel')">
+                            <option value="">{{ $t("projectAIChooseModel") }}</option>
+                            <option v-for="model in settings.models || []" :key="model.id" :value="model.id">
+                                {{ model.label }}
+                            </option>
+                        </select>
                     </label>
                 </div>
-                <fieldset v-if="form.mode !== 'off'" class="ws-project-privacy">
-                    <legend>{{ $t("projectAIDataConsent") }}</legend>
-                    <label class="ws-wizard-checkbox">
-                        <input v-model="form.allowHistory" type="checkbox" />
-                        {{ $t("projectAIShareHistory") }}
-                    </label>
-                    <label class="ws-wizard-checkbox">
-                        <input v-model="form.allowNames" type="checkbox" />
-                        {{ $t("projectAIShareNames") }}
-                    </label>
-                    <label class="ws-wizard-checkbox">
-                        <input v-model="form.allowHosts" type="checkbox" />
-                        {{ $t("projectAIShareHosts") }}
-                    </label>
-                    <p class="ws-channel-note">{{ $t("projectAINoSecrets") }}</p>
-                </fieldset>
-                <p class="ws-channel-note">{{ $t("projectAILimitsHonesty") }}</p>
-            </details>
-            <p v-if="sameConnection && settings.model && settings.hasSecret" class="ws-channel-note">
-                {{ $t("projectAIProbeSpend") }}
-            </p>
-            <p v-if="form.mode === 'subscription'" class="ws-channel-note">
-                {{ $t("projectAIPlanLimitHonesty") }}
-                <a href="https://chatgpt.com/settings/usage" target="_blank" rel="noopener noreferrer">
-                    {{ $t("projectAIPlanUsage") }}
-                </a>
-            </p>
-            <div class="ws-wizard-buttons">
-                <button type="submit" class="ws-button ws-button-primary" :disabled="busy || !dirty">
-                    {{ $t("Save") }}
-                </button>
-                <button
-                    v-if="sameConnection && settings.hasSecret && form.mode !== 'off'"
-                    type="button"
-                    class="ws-button ws-button-quiet"
-                    :disabled="busy || dirty || anthropicWorkerOld"
-                    @click="loadModels"
+                <p v-if="sameConnection && settings.hasSecret && !settings.models?.length" class="ws-channel-note">
+                    {{ $t("projectAILoadCatalogHint") }}
+                </p>
+                <p
+                    v-if="sameConnection && settings.models?.length && settings.state !== 'verified'"
+                    class="ws-channel-note"
                 >
-                    {{ $t("projectAILoadModels") }}
-                </button>
-                <button
-                    v-if="sameConnection && settings.model && settings.hasSecret"
-                    type="button"
-                    class="ws-button ws-button-quiet"
-                    :disabled="busy || dirty || pending || anthropicWorkerOld"
-                    @click="probe"
-                >
-                    {{ $t("projectAIProbe") }}
-                </button>
-            </div>
-        </form>
-        <div v-if="canConfigure && loaded && settings.mode === 'subscription'" class="ws-project-connect">
-            <p v-if="settings.account">{{ $t("projectAIAccount", { name: settings.account }) }}</p>
-            <p class="ws-channel-note">{{ $t("projectAISubscriptionHelp") }}</p>
-            <label v-if="settings.hasSecret || settings.hasRegistration" class="ws-wizard-checkbox">
-                <input v-model="newAccount" type="checkbox" />
-                {{ $t("projectAISwitchAccount") }}
-            </label>
-            <template v-if="localSignIn">
-                <button class="ws-button ws-button-primary" :disabled="busy || dirty" @click="signIn">
-                    Continue with ChatGPT
-                </button>
-                <a
-                    v-if="authorizationURL"
-                    :href="authorizationURL"
-                    class="ws-button ws-button-quiet ms-2"
-                    target="_blank"
-                    rel="noopener noreferrer"
-                >
-                    {{ $t("projectAIOpenSignIn") }}
-                </a>
-            </template>
-            <template v-else>
-                <p>{{ $t("projectAIRemoteHelp") }}</p>
+                    {{ $t("projectAIChooseTestHint") }}
+                </p>
+                <details v-if="form.mode !== 'off'" class="pm-fold pm-fold-inner">
+                    <summary>{{ $t("assistantAdvanced") }}</summary>
+                    <div class="ws-wizard-fields mt-3">
+                        <label>
+                            {{ $t("projectAIDailyRequests") }}
+                            <input
+                                v-model.number="form.dailyLimit"
+                                type="number"
+                                min="1"
+                                max="1000"
+                                class="form-control"
+                                required
+                            />
+                        </label>
+                        <label v-if="form.mode !== 'off'">
+                            {{ $t("projectAITimeLimit") }}
+                            <input
+                                v-model.number="form.timeoutSeconds"
+                                type="number"
+                                min="10"
+                                max="120"
+                                class="form-control"
+                                required
+                            />
+                        </label>
+                        <label v-if="keyMode">
+                            {{ $t("projectAIAnswerLimit") }}
+                            <input
+                                v-model.number="form.maxOutputTokens"
+                                type="number"
+                                min="256"
+                                max="8192"
+                                class="form-control"
+                                required
+                            />
+                        </label>
+                    </div>
+                    <fieldset v-if="form.mode !== 'off'" class="ws-project-privacy">
+                        <legend>{{ $t("projectAIDataConsent") }}</legend>
+                        <label class="ws-wizard-checkbox">
+                            <input v-model="form.allowHistory" type="checkbox" />
+                            {{ $t("projectAIShareHistory") }}
+                        </label>
+                        <label class="ws-wizard-checkbox">
+                            <input v-model="form.allowNames" type="checkbox" />
+                            {{ $t("projectAIShareNames") }}
+                        </label>
+                        <label class="ws-wizard-checkbox">
+                            <input v-model="form.allowHosts" type="checkbox" />
+                            {{ $t("projectAIShareHosts") }}
+                        </label>
+                        <p class="ws-channel-note">{{ $t("projectAINoSecrets") }}</p>
+                    </fieldset>
+                    <p class="ws-channel-note">{{ $t("projectAILimitsHonesty") }}</p>
+                    <p v-if="form.mode === 'subscription'" class="ws-channel-note">
+                        {{ $t("projectAIPlanLimitHonesty") }}
+                        <a href="https://chatgpt.com/settings/usage" target="_blank" rel="noopener noreferrer">
+                            {{ $t("projectAIPlanUsage") }}
+                        </a>
+                    </p>
+                </details>
+                <p v-if="sameConnection && settings.model && settings.hasSecret" class="ws-channel-note">
+                    {{ $t("projectAIProbeSpend") }}
+                </p>
                 <div class="ws-wizard-buttons">
-                    <a class="ws-button ws-button-quiet" href="/api/project-ai/helper" download>
-                        {{ $t("projectAIGetHelper") }}
-                    </a>
-                    <button class="ws-button ws-button-primary" :disabled="busy || dirty" @click="downloadPairing">
-                        {{ $t("projectAIGetPairing") }}
+                    <button type="submit" class="ws-button ws-button-primary" :disabled="busy || !dirty">
+                        {{ $t("Save") }}
+                    </button>
+                    <button
+                        v-if="sameConnection && settings.hasSecret && form.mode !== 'off'"
+                        type="button"
+                        class="ws-button ws-button-quiet"
+                        :disabled="busy || dirty || anthropicWorkerOld"
+                        @click="loadModels"
+                    >
+                        {{ $t("projectAILoadModels") }}
+                    </button>
+                    <button
+                        v-if="sameConnection && settings.model && settings.hasSecret"
+                        type="button"
+                        class="ws-button ws-button-quiet"
+                        :disabled="busy || dirty || pending || anthropicWorkerOld"
+                        @click="probe"
+                    >
+                        {{ $t("projectAIProbe") }}
                     </button>
                 </div>
-                <p class="ws-channel-note">{{ $t("projectAIRunHelper") }}</p>
-                <code>node uptime-kuma-ai-sign-in.cjs uptime-kuma-pairing.json</code>
-            </template>
-            <p class="ws-channel-note">{{ $t("projectAINoAccountBorrow") }}</p>
-        </div>
-        <section
+            </form>
+            <details v-if="settings.mode === 'subscription'" class="pm-fold pm-fold-inner" :open="!settings.hasSecret">
+                <summary>{{ $t("assistantChatGPTAccount") }}</summary>
+                <div class="ws-project-connect">
+                    <p v-if="settings.account">{{ $t("projectAIAccount", { name: settings.account }) }}</p>
+                    <p class="ws-channel-note">{{ $t("projectAISubscriptionHelp") }}</p>
+                    <label v-if="settings.hasSecret || settings.hasRegistration" class="ws-wizard-checkbox">
+                        <input v-model="newAccount" type="checkbox" />
+                        {{ $t("projectAISwitchAccount") }}
+                    </label>
+                    <template v-if="localSignIn">
+                        <button class="ws-button ws-button-primary" :disabled="busy || dirty" @click="signIn">
+                            Continue with ChatGPT
+                        </button>
+                        <a
+                            v-if="authorizationURL"
+                            :href="authorizationURL"
+                            class="ws-button ws-button-quiet ms-2"
+                            target="_blank"
+                            rel="noopener noreferrer"
+                        >
+                            {{ $t("projectAIOpenSignIn") }}
+                        </a>
+                    </template>
+                    <template v-else>
+                        <p>{{ $t("projectAIRemoteHelp") }}</p>
+                        <div class="ws-wizard-buttons">
+                            <a class="ws-button ws-button-quiet" href="/api/project-ai/helper" download>
+                                {{ $t("projectAIGetHelper") }}
+                            </a>
+                            <button
+                                class="ws-button ws-button-primary"
+                                :disabled="busy || dirty"
+                                @click="downloadPairing"
+                            >
+                                {{ $t("projectAIGetPairing") }}
+                            </button>
+                        </div>
+                        <p class="ws-channel-note">{{ $t("projectAIRunHelper") }}</p>
+                        <code>node uptime-kuma-ai-sign-in.cjs uptime-kuma-pairing.json</code>
+                    </template>
+                    <p class="ws-channel-note">{{ $t("projectAINoAccountBorrow") }}</p>
+                </div>
+            </details>
+        </details>
+        <details
             v-if="selectedMonitor && canDiagnose && settings.state === 'verified'"
-            class="ws-project-diagnosis"
+            class="pm-fold ws-project-diagnosis"
             data-testid="project-diagnosis"
         >
-            <h3>{{ $t("projectAIExplain", { name: selectedMonitor.name }) }}</h3>
-            <p>{{ $t("projectAIPreviewHelp") }}</p>
+            <summary>{{ $t("projectAIExplain", { name: selectedMonitor.name }) }}</summary>
             <button v-if="!preview" class="ws-button ws-button-primary" :disabled="busy" @click="prepare">
                 {{ $t("projectAIPreview") }}
             </button>
@@ -247,96 +357,7 @@
                     </button>
                 </div>
             </div>
-        </section>
-        <ProjectAIAutomation
-            v-if="!guided && canConfigure && loaded"
-            :key="`${projectId}-${settings.revision}-${publicState.projectRevision}`"
-            :project-id="projectId"
-        />
-        <h3 v-if="!guided || jobs.length" class="mt-4">{{ $t("projectAIHistory") }}</h3>
-        <p v-if="!guided && !jobs.length" class="ws-channel-note">{{ $t("projectAINoHistory") }}</p>
-        <article
-            v-for="job in jobs"
-            :key="job.id"
-            class="ws-project-ai-result"
-            :class="{ 'pm-job-working': ['queued', 'running'].includes(job.status) }"
-            :data-testid="`ai-job-${job.id}`"
-        >
-            <div class="ws-heading-row">
-                <strong>
-                    {{
-                        $t(
-                            job.kind === "probe"
-                                ? "projectAIProbe"
-                                : job.kind === "recovery"
-                                  ? "projectRecoveryAIProposal"
-                                  : job.kind === "code_patch"
-                                    ? "codeRecoveryTitle"
-                                    : job.kind === "code_review"
-                                      ? "codeRecoveryReviewTitle"
-                                      : "projectAIDiagnosis"
-                        )
-                    }}
-                </strong>
-                <span>{{ $t(`projectAIJob_${job.status}`) }}</span>
-            </div>
-            <p class="ws-channel-note">
-                {{ formatTime(job.createdAt) }}
-                <span v-if="job.trigger === 'automatic'">· {{ $t("premiumAutoTrigger") }}</span>
-                <span v-if="job.monitorID">· #{{ job.monitorID }}</span>
-            </p>
-            <p v-if="job.errorCode" role="status">{{ $t(`projectAIError_${job.errorCode}`) }}</p>
-            <router-link
-                v-if="['code_patch', 'code_review'].includes(job.kind)"
-                :to="`/projects/${projectId}?section=recovery&check=${job.monitorID}`"
-                @click="$emit('open-recovery', job.monitorID)"
-            >
-                {{ $t("codeRecoveryOpenDetails") }}
-            </router-link>
-            <button
-                v-if="
-                    canDiagnose && ['queued', 'running'].includes(job.status) && (canConfigure || job.kind !== 'probe')
-                "
-                class="ws-button ws-button-quiet"
-                :disabled="busy"
-                @click="cancel(job.id)"
-            >
-                {{ $t("Cancel") }}
-            </button>
-            <div v-if="job.result">
-                <h4>{{ $t("projectAIFacts") }}</h4>
-                <ul>
-                    <li v-for="(fact, index) in job.result.facts" :key="index">{{ fact }}</li>
-                </ul>
-                <h4>{{ $t("projectAIHypotheses") }}</h4>
-                <ul>
-                    <li v-for="(hypothesis, index) in job.result.hypotheses" :key="index">
-                        {{ hypothesis.explanation }}
-                        <small>({{ $t(`projectAIConfidence_${hypothesis.confidence}`) }})</small>
-                    </li>
-                </ul>
-                <h4>{{ $t("projectAINextSteps") }}</h4>
-                <ol>
-                    <li v-for="(step, index) in job.result.nextSteps" :key="index">{{ step }}</li>
-                </ol>
-                <h4>{{ $t("projectAILimitations") }}</h4>
-                <ul>
-                    <li v-for="(limitation, index) in job.result.limitations" :key="index">{{ limitation }}</li>
-                </ul>
-            </div>
-            <p v-if="job.usage" class="ws-channel-note">
-                {{
-                    $t("projectAITokenUsage", {
-                        input: job.usage.input_tokens ?? "—",
-                        output: job.usage.output_tokens ?? "—",
-                    })
-                }}
-                · {{ $t("projectAICostUnknown") }}
-            </p>
-            <p v-if="['uncertain', 'cancelled', 'failed'].includes(job.status)" class="ws-channel-note">
-                {{ $t("projectAIUncertainCost") }}
-            </p>
-        </article>
+        </details>
     </section>
 </template>
 <script>
@@ -374,6 +395,9 @@ export default {
         };
     },
     computed: {
+        latestRun() {
+            return this.jobs.find((job) => job.kind !== "probe");
+        },
         canConfigure() {
             return this.role === "admin";
         },
@@ -431,6 +455,11 @@ export default {
         this.authorizationURL = "";
     },
     methods: {
+        /** @param {Event} event Invalid field in the advanced connection settings */
+        revealField(event) {
+            const section = event.target.closest("details");
+            if (section) section.open = true;
+        },
         /** @returns {void} Keep a draft key and model with the provider they were chosen for. */
         chooseConnection() {
             this.apiKey = "";

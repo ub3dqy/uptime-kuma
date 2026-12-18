@@ -19,7 +19,7 @@
                     {{ $t("No API Keys") }}
                 </span>
 
-                <div v-for="(item, index) in keyList" :key="index" class="item" :class="item.status">
+                <div v-for="item in keyList" :key="item.id" class="item" :class="item.status">
                     <div class="left-part">
                         <div class="circle"></div>
                         <div class="info">
@@ -27,10 +27,10 @@
                             <div class="status">
                                 {{ $t("apiKey-" + item.status) }}
                             </div>
-                            <div class="date">{{ $t("createdAt", { date: item.createdDate }) }}</div>
+                            <div class="date">{{ $t("createdAt", { date: $root.datetime(item.createdDate) }) }}</div>
                             <div class="date">
                                 {{ $t("Expires") }}:
-                                {{ item.expires || $t("Never") }}
+                                {{ item.expires ? $root.datetime(item.expires) : $t("Never") }}
                             </div>
                         </div>
                     </div>
@@ -58,7 +58,7 @@
         </div>
 
         <div class="text-center mt-3" style="font-size: 13px">
-            <a href="https://github.com/louislam/uptime-kuma/wiki/Prometheus-API-Keys" target="_blank">
+            <a href="https://github.com/ub3dqy/uptime-kuma/blob/main/FORK.md" target="_blank">
                 {{ $t("Learn More") }}
             </a>
         </div>

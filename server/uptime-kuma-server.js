@@ -12,6 +12,7 @@ const dayjs = require("dayjs");
 const childProcessAsync = require("promisify-child-process");
 const path = require("path");
 const axios = require("axios");
+const qs = require("qs");
 const { isSSL, sslKey, sslCert, sslKeyPassphrase } = require("./config");
 // DO NOT IMPORT HERE IF THE MODULES USED `UptimeKumaServer.getInstance()`, put at the bottom of this file instead.
 
@@ -84,6 +85,7 @@ class UptimeKumaServer {
 
         log.info("server", "Creating express and socket.io instance");
         this.app = express();
+        this.app.set("query parser", (queryString) => qs.parse(queryString, { duplicates: "first" }));
         if (isSSL) {
             log.info("server", "Server Type: HTTPS");
             this.httpServer = https.createServer(

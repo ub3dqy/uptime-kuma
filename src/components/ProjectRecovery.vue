@@ -13,11 +13,7 @@
     >
         <div class="ws-heading-row">
             <div>
-                <p class="ws-eyebrow">{{ $t("projectRecoveryOwnerControl") }}</p>
                 <h2>{{ $t("projectRecoveryTitle") }}</h2>
-                <p class="ws-subtitle">
-                    {{ $t(driver === "site" ? "projectSiteRecoveryIntro" : "projectRecoveryIntro") }}
-                </p>
             </div>
             <span class="ws-project-badge">{{ $t("projectRecoveryManualOnly") }}</span>
         </div>
@@ -32,24 +28,6 @@
             </select>
         </label>
         <div v-if="target" class="ws-recovery-workflow">
-            <ol class="ws-recovery-steps" :aria-label="$t('projectRecoverySteps')">
-                <li>
-                    <span>1</span>
-                    {{ $t("projectRecoveryStepPlan") }}
-                </li>
-                <li>
-                    <span>2</span>
-                    {{ $t("projectRecoveryStepConfirm") }}
-                </li>
-                <li>
-                    <span>3</span>
-                    {{ $t("projectRecoveryStepApply") }}
-                </li>
-                <li>
-                    <span>4</span>
-                    {{ $t("projectRecoveryStepVerify") }}
-                </li>
-            </ol>
             <p>
                 {{ $t(driver === "site" ? `projectSiteRecoveryAction_${target.action}` : "projectRecoveryScenario") }}
             </p>

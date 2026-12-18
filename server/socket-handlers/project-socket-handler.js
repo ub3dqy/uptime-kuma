@@ -33,6 +33,9 @@ function projectSocketHandler(socket, services) {
     const actions = {
         projectWitnessStatus: (userID) => require("../independent-witness").status(userID),
         projectTrackingGet: (userID, request) => require("../projects/tracking").overview(userID, request),
+        projectSharedIncidents: async (userID, request) => ({
+            incidents: await require("../projects/shared-incidents").list(userID, id(request.projectID)),
+        }),
         projectTrackingSave: async (userID, request, guard) => {
             await require("../projects/tracking").save(userID, request, guard);
             return {};
@@ -161,6 +164,10 @@ function projectSocketHandler(socket, services) {
         }),
         projectSiteRecoveryGet: (userID, request) => siteRecovery.overview(userID, id(request.projectID)),
         projectCodeRecoveryGet: (userID, request) => codeRecovery.overview(userID, id(request.projectID)),
+        projectCodeRecoveryIncidentGet: codeRecovery.incidentProgress,
+        projectCodeRecoveryIncidentStart: codeRecovery.startIncident,
+        projectAssistantGet: (userID, request) => require("../projects/incident-assistant").progress(userID, request),
+        projectAssistantStart: (userID, request, guard) => require("../projects/incident-assistant").start(userID, request, guard),
         projectCodeRecoveryIndex: codeRecovery.index,
         projectCodeRecoveryPreview: codeRecovery.preview,
         projectCodeRecoveryGenerate: codeRecovery.generate,

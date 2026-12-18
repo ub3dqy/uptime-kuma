@@ -239,6 +239,32 @@
     margin: 0 auto;
     padding: 12px 24px 28px;
 }
+.pm-fold {
+    margin: 0;
+    padding: 0;
+    border-top: 1px solid var(--ws-border, var(--bs-border-color));
+
+    > summary {
+        min-height: 44px;
+        padding-block: 10px;
+        cursor: pointer;
+        font-weight: 600;
+        line-height: 1.5;
+    }
+
+    > summary:focus-visible {
+        outline: 2px solid var(--ws-action, currentColor);
+        outline-offset: -2px;
+    }
+
+    > summary small {
+        margin-inline-start: 0.6em;
+        font-weight: normal;
+    }
+}
+.pm-fold-inner {
+    margin-block: 0.5rem;
+}
 .ws-heading-row {
     display: flex;
     align-items: center;

@@ -146,7 +146,7 @@
                         <font-awesome-icon icon="play" />
                         {{ $t("Resume") }}
                     </button>
-                    <router-link :to="'/edit/' + monitor.id" class="btn btn-normal">
+                    <router-link v-if="monitor.type === 'group'" :to="'/edit/' + monitor.id" class="btn btn-normal">
                         <font-awesome-icon icon="edit" />
                         {{ $t("Edit") }}
                     </router-link>
@@ -221,180 +221,184 @@
             </div>
 
             <!-- Stats -->
-            <div class="shadow-box big-padding text-center stats">
-                <div class="row">
-                    <div
-                        v-if="monitor.type !== 'group'"
-                        class="col-12 col-sm col row d-flex align-items-center d-sm-block"
-                    >
-                        <h4 class="col-4 col-sm-12">{{ pingTitle() }}</h4>
-                        <p class="col-4 col-sm-12 mb-0 mb-sm-2">({{ $t("Current") }})</p>
-                        <span class="col-4 col-sm-12 num">
-                            <CountUp :value="ping" />
-                        </span>
-                    </div>
-                    <div
-                        v-if="monitor.type !== 'group'"
-                        class="col-12 col-sm col row d-flex align-items-center d-sm-block"
-                    >
-                        <h4 class="col-4 col-sm-12">{{ pingTitle(true) }}</h4>
-                        <p class="col-4 col-sm-12 mb-0 mb-sm-2">({{ $t("hours", 24) }})</p>
-                        <span class="col-4 col-sm-12 num">
-                            <CountUp :value="avgPing" />
-                        </span>
-                    </div>
-
-                    <!-- Uptime (24-hour) -->
-                    <div class="col-12 col-sm col row d-flex align-items-center d-sm-block">
-                        <h4 class="col-4 col-sm-12">{{ $t("Uptime") }}</h4>
-                        <p class="col-4 col-sm-12 mb-0 mb-sm-2">({{ $t("hours", 24) }})</p>
-                        <span class="col-4 col-sm-12 num">
-                            <Uptime :monitor="monitor" type="24" />
-                        </span>
-                    </div>
-
-                    <!-- Uptime (30-day) -->
-                    <div class="col-12 col-sm col row d-flex align-items-center d-sm-block">
-                        <h4 class="col-4 col-sm-12">{{ $t("Uptime") }}</h4>
-                        <p class="col-4 col-sm-12 mb-0 mb-sm-2">({{ $t("days", 30) }})</p>
-                        <span class="col-4 col-sm-12 num">
-                            <Uptime :monitor="monitor" type="720" />
-                        </span>
-                    </div>
-
-                    <!-- Uptime (1-year) -->
-                    <div class="col-12 col-sm col row d-flex align-items-center d-sm-block">
-                        <h4 class="col-4 col-sm-12">{{ $t("Uptime") }}</h4>
-                        <p class="col-4 col-sm-12 mb-0 mb-sm-2">({{ $t("years", 1) }})</p>
-                        <span class="col-4 col-sm-12 num">
-                            <Uptime :monitor="monitor" type="1y" />
-                        </span>
-                    </div>
-
-                    <div v-if="tlsInfo" class="col-12 col-sm col row d-flex align-items-center d-sm-block">
-                        <h4 class="col-4 col-sm-12">{{ $t("Cert Exp.") }}</h4>
-                        <p class="col-4 col-sm-12 mb-0 mb-sm-2">
-                            (
-                            <Datetime :value="tlsInfo.certInfo.validTo" date-only />
-                            )
-                        </p>
-                        <span class="col-4 col-sm-12 num">
-                            <a href="#" @click.prevent="toggleCertInfoBox = !toggleCertInfoBox">
-                                {{ $t("days", tlsInfo.certInfo.daysRemaining) }}
-                            </a>
-                            <font-awesome-icon
-                                v-if="tlsInfo.hostnameMatchMonitorUrl === false"
-                                class="cert-info-warn"
-                                icon="exclamation-triangle"
-                                :title="$t('certHostnameMismatch')"
-                            />
-                        </span>
-                    </div>
-                    <div v-if="domainInfo" class="col-12 col-sm col row d-flex align-items-center d-sm-block">
-                        <h4 class="col-4 col-sm-12">{{ $t("labelDomainExpiry") }}</h4>
-                        <p class="col-4 col-sm-12 mb-0 mb-sm-2">
-                            (
-                            <Datetime :value="domainInfo.expiresOn" date-only />
-                            )
-                        </p>
-                        <span class="col-4 col-sm-12 num">
-                            {{ $t("days", domainInfo.daysRemaining) }}
-                        </span>
-                    </div>
-                </div>
-            </div>
-
-            <!-- Cert Info Box -->
-            <transition name="slide-fade" appear>
-                <div v-if="showCertInfoBox" class="shadow-box big-padding text-center">
+            <details class="pm-fold pm-fold-inner" data-testid="monitor-history" :open="monitor.type === 'group' || monitor.type === 'real-browser'">
+                <summary>{{ $t("interfaceMonitorHistory") }}</summary>
+                <div class="shadow-box big-padding text-center stats">
                     <div class="row">
-                        <div class="col">
-                            <certificate-info :certInfo="tlsInfo.certInfo" :valid="tlsInfo.valid" />
+                        <div
+                            v-if="monitor.type !== 'group'"
+                            class="col-12 col-sm col row d-flex align-items-center d-sm-block"
+                        >
+                            <h4 class="col-4 col-sm-12">{{ pingTitle() }}</h4>
+                            <p class="col-4 col-sm-12 mb-0 mb-sm-2">({{ $t("Current") }})</p>
+                            <span class="col-4 col-sm-12 num">
+                                <CountUp :value="ping" />
+                            </span>
+                        </div>
+                        <div
+                            v-if="monitor.type !== 'group'"
+                            class="col-12 col-sm col row d-flex align-items-center d-sm-block"
+                        >
+                            <h4 class="col-4 col-sm-12">{{ pingTitle(true) }}</h4>
+                            <p class="col-4 col-sm-12 mb-0 mb-sm-2">({{ $t("hours", 24) }})</p>
+                            <span class="col-4 col-sm-12 num">
+                                <CountUp :value="avgPing" />
+                            </span>
+                        </div>
+
+                        <!-- Uptime (24-hour) -->
+                        <div class="col-12 col-sm col row d-flex align-items-center d-sm-block">
+                            <h4 class="col-4 col-sm-12">{{ $t("Uptime") }}</h4>
+                            <p class="col-4 col-sm-12 mb-0 mb-sm-2">({{ $t("hours", 24) }})</p>
+                            <span class="col-4 col-sm-12 num">
+                                <Uptime :monitor="monitor" type="24" />
+                            </span>
+                        </div>
+
+                        <!-- Uptime (30-day) -->
+                        <div class="col-12 col-sm col row d-flex align-items-center d-sm-block">
+                            <h4 class="col-4 col-sm-12">{{ $t("Uptime") }}</h4>
+                            <p class="col-4 col-sm-12 mb-0 mb-sm-2">({{ $t("days", 30) }})</p>
+                            <span class="col-4 col-sm-12 num">
+                                <Uptime :monitor="monitor" type="720" />
+                            </span>
+                        </div>
+
+                        <!-- Uptime (1-year) -->
+                        <div class="col-12 col-sm col row d-flex align-items-center d-sm-block">
+                            <h4 class="col-4 col-sm-12">{{ $t("Uptime") }}</h4>
+                            <p class="col-4 col-sm-12 mb-0 mb-sm-2">({{ $t("years", 1) }})</p>
+                            <span class="col-4 col-sm-12 num">
+                                <Uptime :monitor="monitor" type="1y" />
+                            </span>
+                        </div>
+
+                        <div v-if="tlsInfo" class="col-12 col-sm col row d-flex align-items-center d-sm-block">
+                            <h4 class="col-4 col-sm-12">{{ $t("Cert Exp.") }}</h4>
+                            <p class="col-4 col-sm-12 mb-0 mb-sm-2">
+                                (
+                                <Datetime :value="tlsInfo.certInfo.validTo" date-only />
+                                )
+                            </p>
+                            <span class="col-4 col-sm-12 num">
+                                <a href="#" @click.prevent="toggleCertInfoBox = !toggleCertInfoBox">
+                                    {{ $t("days", tlsInfo.certInfo.daysRemaining) }}
+                                </a>
+                                <font-awesome-icon
+                                    v-if="tlsInfo.hostnameMatchMonitorUrl === false"
+                                    class="cert-info-warn"
+                                    icon="exclamation-triangle"
+                                    :title="$t('certHostnameMismatch')"
+                                />
+                            </span>
+                        </div>
+                        <div v-if="domainInfo" class="col-12 col-sm col row d-flex align-items-center d-sm-block">
+                            <h4 class="col-4 col-sm-12">{{ $t("labelDomainExpiry") }}</h4>
+                            <p class="col-4 col-sm-12 mb-0 mb-sm-2">
+                                (
+                                <Datetime :value="domainInfo.expiresOn" date-only />
+                                )
+                            </p>
+                            <span class="col-4 col-sm-12 num">
+                                {{ $t("days", domainInfo.daysRemaining) }}
+                            </span>
                         </div>
                     </div>
                 </div>
-            </transition>
 
-            <!-- Ping Chart -->
-            <div v-if="monitor.type !== 'group'" class="shadow-box big-padding ping-chart-wrapper">
-                <PingChart :key="monitor.id" :monitor-id="monitor.id" />
-            </div>
+                <!-- Cert Info Box -->
+                <transition name="slide-fade" appear>
+                    <div v-if="showCertInfoBox" class="shadow-box big-padding text-center">
+                        <div class="row">
+                            <div class="col">
+                                <certificate-info :certInfo="tlsInfo.certInfo" :valid="tlsInfo.valid" />
+                            </div>
+                        </div>
+                    </div>
+                </transition>
 
-            <!-- Retained history export -->
-            <HeartbeatExport v-if="monitor.type !== 'group'" :key="monitor.id" :monitor-id="monitor.id" />
+                <!-- Ping Chart -->
+                <div v-if="monitor.type !== 'group'" class="shadow-box big-padding ping-chart-wrapper">
+                    <PingChart :key="monitor.id" :monitor-id="monitor.id" />
+                </div>
 
-            <!-- Screenshot -->
-            <div v-if="monitor.type === 'real-browser' && monitor.screenshot" class="shadow-box">
-                <div class="row">
-                    <div class="col-md-6 zoom-cursor">
-                        <img
-                            :src="screenshotURL"
-                            style="width: 100%"
-                            alt="screenshot of the website"
-                            @click="showScreenshotDialog"
+                <!-- Retained history export -->
+                <HeartbeatExport v-if="monitor.type !== 'group'" :key="monitor.id" :monitor-id="monitor.id" />
+
+                <!-- Screenshot -->
+                <div v-if="monitor.type === 'real-browser' && monitor.screenshot" class="shadow-box">
+                    <div class="row">
+                        <div class="col-md-6 zoom-cursor">
+                            <img
+                                :src="screenshotURL"
+                                style="width: 100%"
+                                alt="screenshot of the website"
+                                @click="showScreenshotDialog"
+                            />
+                        </div>
+                        <ScreenshotDialog ref="screenshotDialog" :imageURL="screenshotURL" />
+                    </div>
+                </div>
+
+                <div class="shadow-box table-shadow-box">
+                    <div class="dropdown dropdown-clear-data">
+                        <button
+                            class="btn btn-sm btn-outline-danger dropdown-toggle"
+                            type="button"
+                            data-bs-toggle="dropdown"
+                        >
+                            <font-awesome-icon icon="trash" />
+                            {{ $t("Clear Data") }}
+                        </button>
+                        <ul class="dropdown-menu dropdown-menu-end">
+                            <li>
+                                <button type="button" class="dropdown-item" @click="clearEventsDialog">
+                                    {{ $t("Events") }}
+                                </button>
+                            </li>
+                            <li>
+                                <button type="button" class="dropdown-item" @click="clearHeartbeatsDialog">
+                                    {{ $t("Heartbeats") }}
+                                </button>
+                            </li>
+                        </ul>
+                    </div>
+                    <table class="table table-borderless table-hover monitor-events">
+                        <thead>
+                            <tr>
+                                <th>{{ $t("Status") }}</th>
+                                <th>{{ $t("DateTime") }}</th>
+                                <th>{{ $t("Message") }}</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            <tr v-for="(beat, index) in displayedRecords" :key="index" style="padding: 10px">
+                                <td><Status :status="beat.status" /></td>
+                                <td :class="{ 'border-0': !beat.msg }">
+                                    <Datetime :value="beat.time" />
+                                </td>
+                                <td class="border-0">{{ beat.msg }}</td>
+                            </tr>
+
+                            <tr v-if="importantHeartBeatListLength === 0">
+                                <td colspan="3">
+                                    {{ $t("No important events") }}
+                                </td>
+                            </tr>
+                        </tbody>
+                    </table>
+
+                    <div class="d-flex justify-content-center kuma_pagination">
+                        <pagination
+                            v-model="page"
+                            :records="importantHeartBeatListLength"
+                            :per-page="perPage"
+                            :options="paginationConfig"
                         />
                     </div>
-                    <ScreenshotDialog ref="screenshotDialog" :imageURL="screenshotURL" />
                 </div>
-            </div>
 
-            <div class="shadow-box table-shadow-box">
-                <div class="dropdown dropdown-clear-data">
-                    <button
-                        class="btn btn-sm btn-outline-danger dropdown-toggle"
-                        type="button"
-                        data-bs-toggle="dropdown"
-                    >
-                        <font-awesome-icon icon="trash" />
-                        {{ $t("Clear Data") }}
-                    </button>
-                    <ul class="dropdown-menu dropdown-menu-end">
-                        <li>
-                            <button type="button" class="dropdown-item" @click="clearEventsDialog">
-                                {{ $t("Events") }}
-                            </button>
-                        </li>
-                        <li>
-                            <button type="button" class="dropdown-item" @click="clearHeartbeatsDialog">
-                                {{ $t("Heartbeats") }}
-                            </button>
-                        </li>
-                    </ul>
-                </div>
-                <table class="table table-borderless table-hover monitor-events">
-                    <thead>
-                        <tr>
-                            <th>{{ $t("Status") }}</th>
-                            <th>{{ $t("DateTime") }}</th>
-                            <th>{{ $t("Message") }}</th>
-                        </tr>
-                    </thead>
-                    <tbody>
-                        <tr v-for="(beat, index) in displayedRecords" :key="index" style="padding: 10px">
-                            <td><Status :status="beat.status" /></td>
-                            <td :class="{ 'border-0': !beat.msg }">
-                                <Datetime :value="beat.time" />
-                            </td>
-                            <td class="border-0">{{ beat.msg }}</td>
-                        </tr>
-
-                        <tr v-if="importantHeartBeatListLength === 0">
-                            <td colspan="3">
-                                {{ $t("No important events") }}
-                            </td>
-                        </tr>
-                    </tbody>
-                </table>
-
-                <div class="d-flex justify-content-center kuma_pagination">
-                    <pagination
-                        v-model="page"
-                        :records="importantHeartBeatListLength"
-                        :per-page="perPage"
-                        :options="paginationConfig"
-                    />
-                </div>
-            </div>
+            </details>
 
             <Confirm ref="confirmPause" :yes-text="$t('Yes')" :no-text="$t('No')" @yes="pauseMonitor">
                 {{ $t("pauseMonitorMsg") }}

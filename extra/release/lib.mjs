@@ -464,12 +464,12 @@ export function pressAnyKey() {
 export function ver(version, identifier) {
     const obj = semver.parse(version);
 
-    if (obj.prerelease.length === 0) {
-        obj.prerelease = [identifier];
-    } else {
-        obj.prerelease[0] = [obj.prerelease[0], identifier].join("-");
+    if (!obj) {
+        throw new Error(`Invalid version: ${version}`);
     }
-    return obj.format();
+
+    // Append after the complete preview identifier, preserving its numeric components.
+    return `${obj.format()}-${identifier}`;
 }
 
 /**

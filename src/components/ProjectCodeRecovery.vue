@@ -2,9 +2,7 @@
     <section class="ws-project-panel ws-code-recovery" data-testid="project-code-recovery">
         <div class="ws-heading-row">
             <div>
-                <p class="ws-eyebrow">{{ $t("codeRecoveryEyebrow") }}</p>
                 <h2>{{ $t("codeRecoveryTitle") }}</h2>
-                <p class="ws-subtitle">{{ $t("codeRecoveryIntro") }}</p>
             </div>
             <span class="ws-project-badge">{{ $t("projectRecoveryManualOnly") }}</span>
         </div>
@@ -20,24 +18,6 @@
                     </option>
                 </select>
             </label>
-            <ol class="ws-recovery-steps" :aria-label="$t('projectRecoverySteps')">
-                <li>
-                    <span>1</span>
-                    {{ $t("codeRecoveryStepSource") }}
-                </li>
-                <li>
-                    <span>2</span>
-                    {{ $t("codeRecoveryStepTest") }}
-                </li>
-                <li>
-                    <span>3</span>
-                    {{ $t("projectRecoveryStepConfirm") }}
-                </li>
-                <li>
-                    <span>4</span>
-                    {{ $t("projectRecoveryStepVerify") }}
-                </li>
-            </ol>
             <p v-if="fileIndex?.updatesDeferred" class="ws-code-notice" role="status">
                 {{ $t("codeRecoveryDeferred") }}
             </p>
@@ -396,6 +376,8 @@ export default {
     methods: {
         isWorking(status) {
             return [
+                "collecting",
+                "selecting",
                 "generating",
                 "staging",
                 "reviewing",

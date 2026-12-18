@@ -1,3 +1,4 @@
+const { evaluateJsonQuery } = require("../jsonata-sandbox");
 const dayjs = require("dayjs");
 const axios = require("axios");
 const { responseTimeLimit, enforceResponseTime } = require("../response-time-policy");
@@ -19,7 +20,6 @@ const {
     flipStatus,
     MIN_INTERVAL_SECOND,
     SQL_DATETIME_FORMAT,
-    evaluateJsonQuery,
     PING_PACKET_SIZE_MIN,
     PING_PACKET_SIZE_MAX,
     PING_PACKET_SIZE_DEFAULT,
@@ -252,6 +252,7 @@ class Monitor extends BeanModel {
                 gamedigToken: this.gamedigToken,
                 pushToken: this.pushToken,
                 databaseConnectionString: this.databaseConnectionString,
+                snmpV3Username: this.snmp_v3_username,
                 radiusUsername: this.radiusUsername,
                 radiusPassword: this.radiusPassword,
                 radiusSecret: this.radiusSecret,
@@ -1617,7 +1618,7 @@ class Monitor extends BeanModel {
     }
 
     /**
-     * Persist only sanitized managed notifications after the observation is committed.
+     * Record shared incidents and queue sanitized managed notifications after the observation is committed.
      * @param {Monitor} monitor Monitor to get notification providers for
      * @param {object} bean Saved observation
      * @returns {Promise<void>} Queued alerts
@@ -1625,6 +1626,13 @@ class Monitor extends BeanModel {
     static async flushManagedNotifications(monitor, bean) {
         const alerts = pendingManagedAlerts.get(bean) || [];
         pendingManagedAlerts.delete(bean);
+        if (bean.check_session && (bean.status === UP || (bean.status === DOWN && bean.important))) {
+            try {
+                await require("../projects/shared-incidents").record(monitor, bean);
+            } catch {
+                log.error("monitor", "Cannot record shared incident");
+            }
+        }
         for (const alert of alerts) {
             try {
                 let kind = bean.status === UP ? "up" : "down";

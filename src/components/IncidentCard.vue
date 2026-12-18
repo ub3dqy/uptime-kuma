@@ -3,7 +3,6 @@
         <div class="ws-incident-heading">
             <span class="ws-callout-icon"><WorkspaceIcon :name="icons[evidence.state]" /></span>
             <div>
-                <p class="ws-eyebrow">{{ $t("stage2CurrentSituation") }}</p>
                 <h2>{{ $t(savedWork ? `siteWorkKind_${savedWork.kind}` : titles[evidence.state]) }}</h2>
                 <p>{{ evidence.host || $t("workspacePrivateService") }}</p>
             </div>
@@ -31,6 +30,11 @@
             {{ $t(evidence.explanation) }}
         </p>
         <div class="pm-incident-columns">
+            <IncidentAI
+                :key="`${projectId || 'personal'}-${monitor.id}`"
+                :monitor-id="monitor.id"
+                :project-id="projectId"
+            />
             <div class="pm-incident-evidence">
                 <ObservationChart
                     :key="monitor.id"
@@ -63,48 +67,50 @@
                         <dd><Datetime :value="evidence.firstConfirmed.time" /></dd>
                     </div>
                 </dl>
-                <p v-if="evidence.historyLimited" class="ws-channel-note">{{ $t("stage2HistoryLimited") }}</p>
-                <div class="ws-check-facts">
-                    <div>
-                        <WorkspaceIcon name="activity" />
-                        <strong>{{ $t("stage2ResponseTime") }}</strong>
-                        <span>{{ measuredPing }}</span>
-                        <small>
-                            {{
-                                monitor.max_response_time
-                                    ? $t("stage2SpeedLimit", { value: monitor.max_response_time })
-                                    : $t("stage2NoSpeedLimit")
-                            }}
-                        </small>
+                <details class="pm-fold pm-fold-inner">
+                    <summary>{{ $t("interfaceCheckDetails") }}</summary>
+                    <p v-if="evidence.historyLimited" class="ws-channel-note">{{ $t("stage2HistoryLimited") }}</p>
+                    <div class="ws-check-facts">
+                        <div>
+                            <WorkspaceIcon name="activity" />
+                            <strong>{{ $t("stage2ResponseTime") }}</strong>
+                            <span>{{ measuredPing }}</span>
+                            <small>
+                                {{
+                                    monitor.max_response_time
+                                        ? $t("stage2SpeedLimit", { value: monitor.max_response_time })
+                                        : $t("stage2NoSpeedLimit")
+                                }}
+                            </small>
+                        </div>
+                        <div v-if="tlsInfo?.certInfo">
+                            <WorkspaceIcon name="check" />
+                            <strong>{{ $t("stage2SavedCertificate") }}</strong>
+                            <span>
+                                {{
+                                    $t(
+                                        tlsInfo.valid && tlsInfo.hostnameMatchMonitorUrl !== false
+                                            ? "stage2CertificateVerified"
+                                            : "stage2CertificateIssue"
+                                    )
+                                }}
+                            </span>
+                            <small><Datetime :value="tlsInfo.certInfo.validTo" date-only /></small>
+                        </div>
+                        <div v-if="domainInfo">
+                            <WorkspaceIcon name="clock" />
+                            <strong>{{ $t("stage2DomainExpiry") }}</strong>
+                            <span><Datetime :value="domainInfo.expiresOn" date-only /></span>
+                            <small>{{ $t("stage2SavedInformation") }}</small>
+                        </div>
                     </div>
-                    <div v-if="tlsInfo?.certInfo">
-                        <WorkspaceIcon name="check" />
-                        <strong>{{ $t("stage2SavedCertificate") }}</strong>
-                        <span>
-                            {{
-                                $t(
-                                    tlsInfo.valid && tlsInfo.hostnameMatchMonitorUrl !== false
-                                        ? "stage2CertificateVerified"
-                                        : "stage2CertificateIssue"
-                                )
-                            }}
-                        </span>
-                        <small><Datetime :value="tlsInfo.certInfo.validTo" date-only /></small>
+                    <div v-if="['down', 'unknown'].includes(evidence.state)" class="ws-incident-actions">
+                        <h3>{{ $t("stage2NextSteps") }}</h3>
+                        <ol>
+                            <li v-for="step in steps" :key="step">{{ $t(step) }}</li>
+                        </ol>
                     </div>
-                    <div v-if="domainInfo">
-                        <WorkspaceIcon name="clock" />
-                        <strong>{{ $t("stage2DomainExpiry") }}</strong>
-                        <span><Datetime :value="domainInfo.expiresOn" date-only /></span>
-                        <small>{{ $t("stage2SavedInformation") }}</small>
-                    </div>
-                </div>
-                <div v-if="['down', 'unknown'].includes(evidence.state)" class="ws-incident-actions">
-                    <h3>{{ $t("stage2NextSteps") }}</h3>
-                    <ol>
-                        <li v-for="step in steps" :key="step">{{ $t(step) }}</li>
-                    </ol>
-                    <p class="ws-channel-note">{{ $t("stage2GuidanceHonesty") }}</p>
-                </div>
+                </details>
                 <div class="ws-incident-buttons">
                     <router-link v-if="!projectId" :to="`/edit/${monitor.id}`" class="ws-button ws-button-quiet">
                         <WorkspaceIcon name="settings" />
@@ -156,11 +162,6 @@
                     </ul>
                 </details>
             </div>
-            <IncidentAI
-                :key="`${projectId || 'personal'}-${monitor.id}`"
-                :monitor-id="monitor.id"
-                :project-id="projectId"
-            />
         </div>
         <DeliveryHistory v-if="!projectId" :monitor-id="monitor.id" compact />
     </section>

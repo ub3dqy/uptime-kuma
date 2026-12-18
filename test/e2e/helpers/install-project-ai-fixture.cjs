@@ -79,6 +79,7 @@ if (require("node:worker_threads").isMainThread) {
                         ok: true,
                         targetID: target.id,
                         version: "isolated-code-fixture",
+                        policyHash: "c".repeat(64),
                         language: "javascript",
                         files: [{ path: file.path, bytes: file.bytes }],
                     };

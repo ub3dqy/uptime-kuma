@@ -1,6 +1,7 @@
 const { MonitorType } = require("./monitor-type");
-const { UP, evaluateJsonata } = require("../../src/util");
+const { UP } = require("../../src/util");
 const { MongoClient } = require("mongodb");
+const { jsonataSandbox } = require("../jsonata-sandbox");
 
 class MongodbMonitorType extends MonitorType {
     name = "mongodb";
@@ -23,7 +24,7 @@ class MongodbMonitorType extends MonitorType {
         }
 
         if (monitor.jsonPath) {
-            result = await evaluateJsonata(monitor.jsonPath, result);
+            result = await jsonataSandbox(monitor.jsonPath, result);
             if (result) {
                 heartbeat.msg = "Command executed successfully and the jsonata expression produces a result.";
             } else {

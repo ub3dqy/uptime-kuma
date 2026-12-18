@@ -129,7 +129,7 @@ log.debug("server", "Importing Notification");
 const { Notification } = require("./notification");
 Notification.init();
 log.debug("server", "Importing Web-Push");
-const webpush = require("web-push");
+const Webpush = require("./notification-providers/Webpush");
 
 log.debug("server", "Importing Database");
 const Database = require("./database");
@@ -328,35 +328,46 @@ let creatingOwner = false;
             response.send("OK");
         });
 
-        const fs = require("fs");
+        const path = require("node:path");
+        if (
+            args.host === "localhost" &&
+            path.resolve(Database.dataDir) === path.resolve("data/playwright-test") &&
+            Database.dbConfig.type === "sqlite"
+        ) {
+            const fs = require("node:fs");
+            const snapshot = `${Database.sqlitePath}.e2e-snapshot`;
+            let copying = false;
 
-        app.get("/_e2e/take-sqlite-snapshot", async (request, response) => {
-            await Database.close();
-            try {
-                fs.cpSync(Database.sqlitePath, `${Database.sqlitePath}.e2e-snapshot`);
-            } catch (err) {
-                throw new Error("Unable to copy SQLite DB.");
+            // These development-only routes must not poll the queue while the test database is closed.
+            for (const action of ["take", "restore"]) {
+                app.get(`/_e2e/${action}-sqlite-snapshot`, async (request, response) => {
+                    if (copying) {
+                        return response.sendStatus(409);
+                    }
+                    if (action === "restore" && !fs.existsSync(snapshot)) {
+                        return response.sendStatus(404);
+                    }
+                    copying = true;
+                    try {
+                        await deliveryQueue.stop();
+                        await Database.close();
+                        try {
+                            if (action === "take") {
+                                fs.copyFileSync(Database.sqlitePath, snapshot);
+                            } else {
+                                fs.copyFileSync(snapshot, Database.sqlitePath);
+                            }
+                        } finally {
+                            await Database.connect();
+                            await deliveryQueue.start();
+                        }
+                        response.send(action === "take" ? "Snapshot taken." : "Snapshot restored.");
+                    } finally {
+                        copying = false;
+                    }
+                });
             }
-            await Database.connect();
-
-            response.send("Snapshot taken.");
-        });
-
-        app.get("/_e2e/restore-sqlite-snapshot", async (request, response) => {
-            if (!fs.existsSync(`${Database.sqlitePath}.e2e-snapshot`)) {
-                throw new Error("Snapshot doesn't exist.");
-            }
-
-            await Database.close();
-            try {
-                fs.cpSync(`${Database.sqlitePath}.e2e-snapshot`, Database.sqlitePath);
-            } catch (err) {
-                throw new Error("Unable to copy snapshot file.");
-            }
-            await Database.connect();
-
-            response.send("Snapshot restored.");
-        });
+        }
     }
 
     // Robots.txt
@@ -857,7 +868,12 @@ let creatingOwner = false;
                 monitor.witness_site = monitor.type === "http" && monitor.witnessSite === true;
                 delete monitor.browserSteps;
                 delete monitor.witnessSite;
+                const snmpV3Username = monitor.snmpV3Username;
+                delete monitor.snmpV3Username;
                 bean.import(monitor);
+                if (snmpV3Username !== undefined) {
+                    bean.snmp_v3_username = snmpV3Username;
+                }
                 // Map camelCase frontend property to snake_case database column
                 if (monitor.retryOnlyOnStatusCodeFailure !== undefined) {
                     bean.retry_only_on_status_code_failure = monitor.retryOnlyOnStatusCodeFailure;
@@ -1034,6 +1050,9 @@ let creatingOwner = false;
                 bean.smtpSecurity = monitor.smtpSecurity;
                 bean.snmpVersion = monitor.snmpVersion;
                 bean.snmpOid = monitor.snmpOid;
+                if (monitor.snmpV3Username !== undefined) {
+                    bean.snmp_v3_username = monitor.snmpV3Username;
+                }
                 bean.jsonPathOperator = monitor.jsonPathOperator;
                 bean.retry_only_on_status_code_failure = Boolean(monitor.retryOnlyOnStatusCodeFailure);
                 bean.timeout = monitor.timeout;
@@ -1769,27 +1788,20 @@ let creatingOwner = false;
         });
 
         socket.on("getWebpushVapidPublicKey", async (callback) => {
+            if (typeof callback !== "function") {
+                return;
+            }
+
             try {
-                let publicVapidKey = await Settings.get("webpushPublicVapidKey");
-
-                if (!publicVapidKey) {
-                    log.debug("webpush", "Generating new VAPID keys");
-                    const vapidKeys = webpush.generateVAPIDKeys();
-
-                    await Settings.set("webpushPublicVapidKey", vapidKeys.publicKey);
-                    await Settings.set("webpushPrivateVapidKey", vapidKeys.privateKey);
-
-                    publicVapidKey = vapidKeys.publicKey;
-                }
-
+                checkLogin(socket);
                 callback({
                     ok: true,
-                    msg: publicVapidKey,
+                    msg: await Webpush.getPublicKey(),
                 });
-            } catch (e) {
+            } catch {
                 callback({
                     ok: false,
-                    msg: e.message,
+                    msg: "Unable to load the Web Push public key.",
                 });
             }
         });

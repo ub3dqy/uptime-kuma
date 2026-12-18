@@ -1,7 +1,7 @@
 # Uptime Kuma · версия ub3dqy
 
 
-[Текущий пробный выпуск](https://github.com/ub3dqy/uptime-kuma/releases/tag/v2.5.8-ub3dqy.preview.3) · [Возможности и снимки экрана](README.ru.md) · [English](FORK.md)
+[Текущий пробный выпуск](https://github.com/ub3dqy/uptime-kuma/releases/tag/v2.5.8-ub3dqy.preview.4) · [Возможности и снимки экрана](README.ru.md) · [English](FORK.md)
 
 Самостоятельная версия Uptime Kuma на основе 2.5.8. Оригинальный проект создали Louis Lam и участники сообщества. Версию поддерживает Dima Mak / ub3dqy. Лицензия MIT.
 
@@ -11,13 +11,13 @@
 
 ### Запуск из проверенного Docker-архива
 
-1. Скачайте `kuma-preview-linux-amd64.tar.gz` и `SHA256SUMS.txt` со [страницы выпуска](https://github.com/ub3dqy/uptime-kuma/releases/tag/v2.5.8-ub3dqy.preview.3). Сверьте SHA-256 архива. В Linux выполните `sha256sum kuma-preview-linux-amd64.tar.gz`, в PowerShell выполните `Get-FileHash .\kuma-preview-linux-amd64.tar.gz`.
+1. Скачайте `kuma-preview-linux-amd64.tar.gz` и `SHA256SUMS.txt` со [страницы выпуска](https://github.com/ub3dqy/uptime-kuma/releases/tag/v2.5.8-ub3dqy.preview.4). Сверьте SHA-256 архива. В Linux выполните `sha256sum kuma-preview-linux-amd64.tar.gz`, в PowerShell выполните `Get-FileHash .\kuma-preview-linux-amd64.tar.gz`.
 2. Выполните команды в папке с архивом.
 3. На том же компьютере откройте напечатанную ссылку и создайте аккаунт владельца. Ссылку первого запуска держите у себя.
 
 ```sh
 docker load -i kuma-preview-linux-amd64.tar.gz
-docker run --pull=never -d --name uptime-kuma-preview --init --read-only --cap-drop=ALL --security-opt=no-new-privileges:true --tmpfs /tmp:rw,size=128m,mode=1777 --log-opt max-size=10m --log-opt max-file=3 -p 127.0.0.1:3001:3001 -e UPTIME_KUMA_LOCAL_OAUTH=1 -e UPTIME_KUMA_LOCAL_OAUTH_ORIGIN=http://127.0.0.1:3001 -v uptime-kuma-preview-data:/app/data ub3dqy/uptime-kuma:2.5.8-ub3dqy.preview.3
+docker run --pull=never -d --name uptime-kuma-preview --init --read-only --cap-drop=ALL --security-opt=no-new-privileges:true --tmpfs /tmp:rw,size=128m,mode=1777 --log-opt max-size=10m --log-opt max-file=3 -p 127.0.0.1:3001:3001 -e UPTIME_KUMA_LOCAL_OAUTH=1 -e UPTIME_KUMA_LOCAL_OAUTH_ORIGIN=http://127.0.0.1:3001 -v uptime-kuma-preview-data:/app/data ub3dqy/uptime-kuma:2.5.8-ub3dqy.preview.4
 docker exec uptime-kuma-preview node extra/first-run-url.cjs 3001
 ```
 

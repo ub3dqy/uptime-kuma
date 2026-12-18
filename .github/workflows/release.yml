@@ -47,9 +47,9 @@ jobs:
           fetch-depth: 0 # Fetch all history and tags for update-version
 
       - name: Set up Node.js
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: "24.22.3"
+          node-version: "24.24.0"
           package-manager-cache: false
 
       - name: Configure Git
@@ -62,7 +62,7 @@ jobs:
 
       - name: Install dependencies
         run: |
-          npm install --global --ignore-scripts --no-fund --no-audit --min-release-age=14 npm@12.2.1
+          npm install --global --ignore-scripts --no-fund --no-audit --min-release-age=14 npm@12.2.3
           npm ci --ignore-scripts --no-fund
 
       - name: Prepare release branch and PR
@@ -95,14 +95,14 @@ jobs:
           persist-credentials: false
 
       - name: Set up Node.js
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: "24.22.3"
+          node-version: "24.24.0"
           package-manager-cache: false
 
       - name: Install dependencies
         run: |
-          npm install --global --ignore-scripts --no-fund --no-audit --min-release-age=14 npm@12.2.1
+          npm install --global --ignore-scripts --no-fund --no-audit --min-release-age=14 npm@12.2.3
           npm ci --ignore-scripts --no-fund
 
       - name: Merge release PR
@@ -136,9 +136,9 @@ jobs:
           fetch-depth: 0 # Fetch all history and tags for changelog generation
 
       - name: Set up Node.js
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: "24.22.3"
+          node-version: "24.24.0"
           package-manager-cache: false
 
       - name: Install opencode
@@ -146,7 +146,7 @@ jobs:
 
       - name: Install dependencies
         run: |
-          npm install --global --ignore-scripts --no-fund --no-audit --min-release-age=14 npm@12.2.1
+          npm install --global --ignore-scripts --no-fund --no-audit --min-release-age=14 npm@12.2.3
           npm ci --ignore-scripts --no-fund
 
       - name: Create draft release
@@ -178,14 +178,14 @@ jobs:
           ref: ${{ needs.merge-pr.outputs.merge_sha || github.sha }}
 
       - name: Set up Node.js
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: "24.22.3"
+          node-version: "24.24.0"
           package-manager-cache: false
 
       - name: Install dependencies
         run: |
-          npm install --global --ignore-scripts --no-fund --no-audit --min-release-age=14 npm@12.2.1
+          npm install --global --ignore-scripts --no-fund --no-audit --min-release-age=14 npm@12.2.3
           npm ci --no-fund
 
       - name: Build dist and upload assets to the draft release
@@ -227,14 +227,14 @@ jobs:
           ref: ${{ needs.merge-pr.outputs.merge_sha || github.sha }}
 
       - name: Set up Node.js
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: "24.22.3"
+          node-version: "24.24.0"
           package-manager-cache: false
 
       - name: Install dependencies
         run: |
-          npm install --global --ignore-scripts --no-fund --no-audit --min-release-age=14 npm@12.2.1
+          npm install --global --ignore-scripts --no-fund --no-audit --min-release-age=14 npm@12.2.3
           npm ci --ignore-scripts --no-fund
 
       - name: Download dist artifact
@@ -302,14 +302,14 @@ jobs:
           persist-credentials: false
 
       - name: Set up Node.js
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: "24.22.3"
+          node-version: "24.24.0"
           package-manager-cache: false
 
       - name: Install dependencies
         run: |
-          npm install --global --ignore-scripts --no-fund --no-audit --min-release-age=14 npm@12.2.1
+          npm install --global --ignore-scripts --no-fund --no-audit --min-release-age=14 npm@12.2.3
           npm ci --ignore-scripts --no-fund
 
       - name: Update wiki version

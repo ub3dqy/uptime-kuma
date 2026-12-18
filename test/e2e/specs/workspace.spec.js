@@ -156,7 +156,7 @@ test("services retain the approved overview design and readable paused checks wi
     await page.goto("/list");
     const services = page.getByTestId("workspace-services");
     await expect(services.locator(".ws-summary")).toBeVisible();
-    await expect(services.getByTestId("monitoring-lens")).toBeVisible();
+    await expect(services.getByRole("link", { name: "Add service" })).toBeVisible();
     const paused = services.getByTestId(`service-row-${pausedID}`);
     await expect(paused.locator(".ws-state")).toHaveText("Paused");
     await expect
@@ -296,7 +296,6 @@ test("connection loss never leaves a successful current state on screen", async 
         await expect(page.locator(".workspace-connection-banner")).toBeVisible({ timeout: 25000 });
         await expect(up).toHaveText("No data");
         await expect(page.getByTestId(`service-row-${pausedID}`).locator(".ws-state")).toHaveText("Paused");
-        await expect(page.locator(".pm-lens.is-connected")).toHaveCount(0);
     } finally {
         await page.context().setOffline(false);
     }
@@ -313,9 +312,6 @@ test("mobile layout, dark theme, reduced motion and keyboard entry remain usable
     await expect(page.locator(".workspace-shell.dark")).toBeVisible();
     await expect(page.locator(".ws-scope select")).toHaveCSS("color", "rgb(231, 239, 249)");
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
-    expect(await page.locator(".pm-lens-flow").evaluate((element) => getComputedStyle(element).animationName)).toBe(
-        "none"
-    );
     await page.screenshot({ path: testInfo.outputPath("workspace-mobile-dark.png"), fullPage: true });
     await page.locator(".workspace-mobile-nav").getByRole("link", { name: "Notifications" }).click();
     await expect(page.getByRole("button", { name: "Connect Telegram" })).toBeVisible();
@@ -367,15 +363,11 @@ test("overview fits tablet and desktop widths without a horizontal page scrollba
     }
 });
 
-test("monitoring lens moves when connected and expanding a check opens its real observation chart", async ({
+test("expanding a check opens its real observation chart and links to history and AI", async ({
     page,
 }) => {
     await page.emulateMedia({ reducedMotion: "no-preference" });
     await open(page);
-    const flow = page.locator(".pm-lens.is-connected .pm-lens-flow");
-    await expect(flow).toHaveCSS("animation-name", "pm-signal-flow");
-    const before = await flow.evaluate((element) => getComputedStyle(element).strokeDashoffset);
-    await expect.poll(() => flow.evaluate((element) => getComputedStyle(element).strokeDashoffset)).not.toBe(before);
     const row = page.getByTestId(`service-row-${upID}`);
     await row.getByRole("button").click();
     const detailGraph = page.locator(".pm-service-expanded").getByTestId("observation-chart").getByRole("slider");
@@ -387,6 +379,7 @@ test("monitoring lens moves when connected and expanding a check opens its real 
     await page.locator(".pm-service-expanded").getByRole("link", { name: "Details and diagnosis" }).click();
     await expect(page).toHaveURL(new RegExp(`/dashboard/${upID}$`));
     await expect(page.getByTestId("incident-ai")).toBeVisible();
+    await page.locator('[data-testid="monitor-history"] > summary').click();
     const period = page.getByTestId("history-chart-period");
     await expect(period).toBeEnabled();
     for (const hours of [3, 6, 24, 168]) {
@@ -395,9 +388,7 @@ test("monitoring lens moves when connected and expanding a check opens its real 
     }
     await page.getByTestId("incident-ai").getByRole("link", { name: "Connect project AI" }).click();
     await expect(page.getByTestId("project-ai")).toBeVisible();
-    await expect(
-        page.getByTestId("ai-automation").getByRole("checkbox", { name: "Start diagnosis after a confirmed failure" })
-    ).not.toBeChecked();
+    await expect(page.getByTestId("ai-automation").getByRole("radio", { name: /^Manual/ })).toBeChecked();
 });
 
 test("recent observations distinguish a real failure and expose readings without opening the service", async ({

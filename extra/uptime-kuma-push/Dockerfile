@@ -1,4 +1,4 @@
-FROM --platform=$BUILDPLATFORM node:24.22.3-bookworm-slim AS build
+FROM --platform=$BUILDPLATFORM node:24.24.0-bookworm-slim AS build
 RUN useradd --create-home kuma
 USER kuma
 WORKDIR /home/kuma

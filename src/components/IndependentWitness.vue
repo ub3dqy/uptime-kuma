@@ -1,12 +1,8 @@
 <template>
-    <section v-if="state" class="pm-witness" data-testid="independent-witness">
-        <span class="pm-ai-emblem"><WorkspaceIcon name="shield" /></span>
+    <details v-if="state" class="pm-witness pm-fold" data-testid="independent-witness">
+        <summary>{{ $t("premiumWitnessTitle") }} · {{ $t(`premiumWitness_${state.state}`) }}</summary>
         <div>
-            <h2>{{ $t("premiumWitnessTitle") }}</h2>
-            <p>
-                {{ $t(`premiumWitness_${state.state}`) }}
-                <span v-if="state.label">· {{ state.label }}</span>
-            </p>
+            <p v-if="state.label">{{ state.label }}</p>
             <p v-if="state.lastSeen" class="ws-channel-note">
                 {{ $t("premiumWitnessLastSeen") }}: {{ time(state.lastSeen) }}
             </p>
@@ -15,13 +11,11 @@
             </p>
             <p class="ws-channel-note">{{ $t("premiumWitnessHonesty") }}</p>
         </div>
-    </section>
+    </details>
 </template>
 <script>
-import WorkspaceIcon from "./WorkspaceIcon.vue";
 import { projectRequest } from "../project-workflow";
 export default {
-    components: { WorkspaceIcon },
     data() {
         return { state: null, generation: 0, loading: false, clock: null };
     },

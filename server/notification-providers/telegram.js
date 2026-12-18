@@ -60,17 +60,9 @@ class Telegram extends NotificationProvider {
                 protect_content: notification.telegramProtectContent ?? false,
                 link_preview_options: { is_disabled: true },
             };
-            if (notification.managedDelivery && /^[a-zA-Z0-9_-]{22}$/.test(notification.telegramAlertToken || "")) {
-                params.reply_markup = {
-                    inline_keyboard: [
-                        [
-                            {
-                                text: notification.locale === "ru" ? "Принял" : "Acknowledge",
-                                callback_data: "alert:" + notification.telegramAlertToken,
-                            },
-                        ],
-                    ],
-                };
+            const markup = notification.managedDelivery && this.ackMarkup(notification);
+            if (markup?.inline_keyboard?.length) {
+                params.reply_markup = markup;
             }
             if (notification.telegramMessageThreadID) {
                 params.message_thread_id = notification.telegramMessageThreadID;
@@ -129,6 +121,74 @@ class Telegram extends NotificationProvider {
             }
             this.throwGeneralAxiosError(error);
         }
+    }
+
+    /**
+     * @param {object} notification Validated managed Telegram channel and optional acknowledgement
+     * @returns {object} Inline acknowledgement markup
+     */
+    ackMarkup(notification) {
+        return {
+            inline_keyboard: /^[a-zA-Z0-9_-]{22}$/.test(notification.telegramAlertToken || "")
+                ? [
+                    [
+                        {
+                            text: notification.locale === "ru" ? "Принял" : "Acknowledge",
+                            callback_data: "alert:" + notification.telegramAlertToken,
+                        },
+                    ],
+                ]
+                : [],
+        };
+    }
+
+    /**
+     * Submit or edit one managed plain-text incident alert using the saved official channel.
+     * @param {object} notification Validated managed Telegram settings
+     * @param {string} message Sanitized incident summary
+     * @param {number|null} messageID Previously accepted Telegram ID, or null for the initial alert
+     * @returns {Promise<{messageID: number|null}>} Transport result with the identity of the same message
+     */
+    async sharedIncident(notification, message, messageID = null) {
+        const method = messageID === null ? "sendMessage" : "editMessageText";
+        const params = {
+            chat_id: notification.telegramChatID,
+            text: message,
+            link_preview_options: { is_disabled: true },
+            reply_markup: this.ackMarkup(notification),
+            ...(messageID === null ? {} : { message_id: messageID }),
+        };
+        const config = this.getAxiosConfigWithProxy({
+            proxy: false,
+            timeout: 15000,
+            maxRedirects: 0,
+            maxContentLength: 65536,
+        });
+        let data;
+        try {
+            ({ data } = await axios.post(`https://api.telegram.org/bot${notification.telegramBotToken}/${method}`, params, config));
+        } catch (error) {
+            const description = error?.response?.data?.description;
+            if (
+                messageID !== null &&
+                error?.response?.status === 400 &&
+                typeof description === "string" &&
+                description.startsWith("Bad Request: message is not modified")
+            ) {
+                return { messageID };
+            }
+            throw error;
+        }
+        if (data?.ok !== true) {
+            const error = new Error("Telegram submission was not confirmed");
+            error.telegramRejected = data?.ok === false;
+            throw error;
+        }
+        const accepted = messageID ?? data.result?.message_id;
+        if (!Number.isSafeInteger(accepted) || accepted <= 0) {
+            throw new Error("Telegram message identity unavailable");
+        }
+        return { messageID: accepted };
     }
 }
 

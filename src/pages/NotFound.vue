@@ -6,7 +6,6 @@
                     <img src="/images/kuma-pulse.png" width="32" height="32" alt="" />
                     Uptime Kuma
                 </router-link>
-                <p class="ws-eyebrow">404</p>
                 <h1 id="missing-title">{{ $t("Page Not Found") }}</h1>
             </header>
             <p>

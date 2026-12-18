@@ -140,6 +140,11 @@ async function setup(t, options = {}) {
         ai.setTestClient(undefined);
     });
     const request = { projectID, monitorID, targetID: target.id, kind: "recovery", recoveryDriver: "site" };
+    if (options.incidentAssistant) return { ...value, target, host, requests };
+    await recovery.worker.start();
+    clearInterval(recovery.worker.timer);
+    recovery.worker.timer = null;
+    assert.equal(recovery.worker.ready, true);
     const preview = await ai.prepare(ids.operator, request);
     const aiJobID = await ai.enqueue(
         ids.operator,
@@ -155,10 +160,6 @@ async function setup(t, options = {}) {
         await worker.stop();
     }
     assert.equal((await db("project_ai_job").where({ id: aiJobID }).first()).status, options.aiStatus || "completed");
-    await recovery.worker.start();
-    clearInterval(recovery.worker.timer);
-    recovery.worker.timer = null;
-    assert.equal(recovery.worker.ready, true);
     return { ...value, target, host, requests, preview, aiJobID };
 }
 

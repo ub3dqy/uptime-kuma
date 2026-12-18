@@ -8,9 +8,12 @@ const ai = require("./ai-service");
 const { getVault } = require("./vault");
 const patch = require("./code-patch");
 const { observationTime } = require("../../src/overview-state.ts");
+const { incidentKey } = require("./incident-assistant");
 
 const parse = (value) => (value ? JSON.parse(value) : null);
 const working = [
+    "collecting",
+    "selecting",
     "generating",
     "staging",
     "reviewing",
@@ -30,6 +33,7 @@ const safeError = (error) =>
         : "projectCodeRecoveryUnavailable";
 const seal = (projectID, value) => getVault().seal(projectID, value, "code");
 const open = (projectID, value) => getVault().open(projectID, value, "code");
+const applicationError = /^(?:Request failed with status code |HTTP )(404|405|410|500|501|503)$/;
 
 /**
  * @param {object} scope Actual owner scope
@@ -86,6 +90,70 @@ const checkIdentity = (checks) =>
         targetFingerprint,
     }));
 
+const originOf = (value) => ({
+    state: value.current.state,
+    beatID: value.current.latest?.id || null,
+    checkSession: value.current.latest?.check_session || null,
+    time: observationTime(value.current.latest?.time),
+});
+
+/**
+ * @param {object} value Current installed check and its recent observations
+ * @returns {number} A repeated application HTTP response, never a transport or certificate error
+ * @throws {Error} Missing, mismatched or unsupported observations
+ */
+function incidentStatus(value) {
+    const [latest, previous] = value.beats;
+    if (value.current.state !== "down" || !latest?.check_session) throw problem("projectRecoveryFailureRequired");
+    const status = latest.status === 0 && applicationError.exec(latest.msg)?.[1];
+    if (!status) throw problem("projectCodeRecoveryExternal");
+    const time = observationTime(latest.time);
+    const before = observationTime(previous?.time);
+    if (
+        previous?.status !== 0 ||
+        previous.check_session !== latest.check_session ||
+        applicationError.exec(previous.msg)?.[1] !== status ||
+        time === null || before === null || time <= before ||
+        time - before > value.monitor.interval * 1750 + 5000
+    )
+        throw problem("projectRecoveryFailureRequired");
+    return Number(status);
+}
+
+/**
+ * @param {object} value Current confirmed monitoring evidence
+ * @returns {boolean} A repeated application error can enter the code repair procedure
+ */
+function repairableIncident(value) {
+    try {
+        return Boolean(incidentStatus(value));
+    } catch {
+        return false;
+    }
+}
+
+/**
+ * @param {object} value Current confirmed monitoring evidence
+ * @returns {boolean} A registered HTTP check may qualify on the next observation
+ */
+function awaitsRepeatedApplicationError(value) {
+    const { monitor, current, beats } = value;
+    return monitor.type === "http" &&
+        applicationError.test(current.latest?.msg || "") &&
+        (beats[1]?.status !== 0 || beats[1].check_session !== current.latest.check_session);
+}
+
+/**
+ * @param {object} scope Authorized project
+ * @param {number} monitorID Selected check
+ * @returns {object|undefined} Installed repair capability for exactly this check
+ */
+function incidentTarget(scope, monitorID) {
+    return client.profiles().find((target) =>
+        target.projectID === scope.id && target.ownerID === scope.owner_id && target.monitorID === monitorID
+    );
+}
+
 /**
  * @param {object} row Durable row
  * @param {boolean} owner Actual owner only
@@ -95,6 +163,7 @@ function publicJob(row, owner = false) {
     const plan = parse(row.plan_json);
     const result = {
         id: row.id,
+        fromIncident: Boolean(row.incident_key),
         targetID: row.target_id,
         monitorID: row.monitor_id,
         status: row.status,
@@ -153,6 +222,110 @@ async function overview(userID, projectID) {
 }
 
 /**
+ * @param {number} userID Signed-in reader
+ * @param {object} request Current incident card
+ * @returns {Promise<object>} Availability and retained progress for the owner
+ */
+async function incidentProgress(userID, request) {
+    const scope = await permit(userID, id(request.projectID));
+    const monitorID = id(request.monitorID);
+    const target = scope.role === "admin" && scope.owner_id === userID && incidentTarget(scope, monitorID);
+    if (!target) return { repair: null };
+
+    const latest = await R.knex("project_code_recovery")
+        .where({ project_id: scope.id, monitor_id: monitorID })
+        .whereNotNull("incident_key")
+        .orderBy("id", "desc")
+        .first();
+    const repair = { job: latest ? publicJob(latest) : null, incidentKey: null, reason: null };
+    const value = await sites.context(scope, monitorID, target.id);
+    if (value.current.state !== "down" || (latest && working.includes(latest.status))) return { repair };
+    try {
+        await legacy.requireFailure(value);
+        const key = await incidentKey(value, R.knex);
+        if (key !== latest?.incident_key) repair.job = null;
+        incidentStatus(value);
+        if (key !== latest?.incident_key) repair.incidentKey = key;
+    } catch (error) {
+        if (!["projectCodeRecoveryExternal", "projectRecoveryFailureRequired"].includes(error.message)) throw error;
+        repair.reason = error.message;
+    }
+    return { repair };
+}
+
+/**
+ * @param {number} userID Signed-in owner
+ * @param {object} request Authorization for the exact displayed incident
+ * @param {Function} guard Live identity
+ * @param {number|null} policyRevision Trusted automatic authorization when scheduled by the worker
+ * @param {boolean} waitForRepeat Queue immediately but wait for the next observation before reading any files
+ * @returns {Promise<object>} Durable job or the existing job for this incident
+ */
+async function startIncident(userID, request, guard, policyRevision = null, waitForRepeat = false) {
+    const scope = await legacy.owner(userID, id(request.projectID));
+    const monitorID = id(request.monitorID);
+    const key = request.incidentKey;
+    const target = incidentTarget(scope, monitorID);
+    if (!target || typeof key !== "string" || !/^[a-f0-9]{64}$/.test(key)) throw problem("projectRecoveryStale");
+    const same = { project_id: scope.id, monitor_id: monitorID, incident_key: key };
+    const existing = await R.knex("project_code_recovery").where(same).first();
+    if (existing) return { job: publicJob(existing) };
+
+    const value = await context(scope, { monitorID, targetID: target.id });
+    const observed = (check) => waitForRepeat && awaitsRepeatedApplicationError(check)
+        ? Number(applicationError.exec(check.current.latest.msg)[1])
+        : incidentStatus(check);
+    const status = observed(value);
+    if ((await incidentKey(value, R.knex)) !== key) throw problem("projectRecoveryStale");
+    const checks = await siteChecks(scope, value);
+    const monitorFingerprint = legacy.fingerprint(value.monitor);
+    const path = new URL(target.checkURL).pathname;
+    const segments = path.replace(/\/$/, "").split("/").slice(1);
+    const sharePath = segments.length <= 6 && segments.every((part) => /^[a-z][a-z0-9_-]{0,23}$/i.test(part));
+    const incident = { httpStatus: status, path: sharePath ? path : null };
+    await worker.start();
+    if (!worker.ready) throw problem("projectRecoveryExecutor");
+
+    return ai.locked(scope.id, () => R.knex.transaction(async (tx) => {
+        await guard(tx);
+        const current = await legacy.owner(userID, scope.id, tx);
+        const duplicate = await tx("project_code_recovery").where(same).first();
+        if (duplicate) return { job: publicJob(duplicate) };
+        if (await tx("project_ai_job").where(same).first()) return { job: null };
+        const config = await tx("project_ai").where({ project_id: scope.id, state: "verified" }).first();
+        if (!config) throw problem("projectAINeedProbe");
+
+        const verified = await sites.context(current, monitorID, target.id, tx);
+        if (
+            current.revision !== scope.revision ||
+            verified.target.fingerprint !== target.fingerprint ||
+            legacy.fingerprint(verified.monitor) !== monitorFingerprint ||
+            verified.current.latest?.check_session !== value.current.latest.check_session ||
+            observed(verified) !== status ||
+            (await incidentKey(verified, tx)) !== key
+        )
+            throw problem("projectRecoveryStale");
+        const jobID = await enqueueRepair(tx, current, config, {
+            monitorID,
+            targetID: target.id,
+            incidentKey: key,
+            policyRevision,
+            evidence: {
+                connection: { revision: config.revision, mode: config.mode, model: config.model },
+                checks,
+                monitorFingerprint,
+                targetFingerprint: target.fingerprint,
+                origin: originOf(verified),
+                incident,
+                ...(waitForRepeat ? { waitForRepeat: true } : {}),
+            },
+        });
+        await guard(tx);
+        return { job: publicJob(await tx("project_code_recovery").where({ id: jobID }).first()) };
+    }));
+}
+
+/**
  * @param {number} userID Actual owner
  * @param {object} request Installed target
  * @returns {Promise<object>} Paths only, no source is shared with AI
@@ -160,6 +333,16 @@ async function overview(userID, projectID) {
 async function index(userID, request) {
     const scope = await legacy.owner(userID, id(request.projectID));
     const { target } = await context(scope, request);
+    const reply = await fileIndex(target);
+    await legacy.owner(userID, scope.id);
+    return { index: reply };
+}
+
+/**
+ * @param {object} target Exact installed capability
+ * @returns {Promise<object>} Bounded approved source index
+ */
+async function fileIndex(target) {
     const reply = await client.request(target, "code_index");
     if (
         reply?.ok !== true ||
@@ -167,12 +350,77 @@ async function index(userID, request) {
         !Array.isArray(reply.files) ||
         reply.files.length > 1024 ||
         reply.files.some(
-            (f) => !patch.allowedPath(f.path) || !Number.isInteger(f.bytes) || f.bytes < 0 || f.bytes > 4194304
-        )
+            (f) => !patch.allowedPath(f?.path) || !Number.isInteger(f.bytes) || f.bytes < 0 || f.bytes > 4194304
+        ) ||
+        new Set(reply.files.map((file) => file.path)).size !== reply.files.length
     )
         throw problem("projectCodeRecoveryPolicy");
-    await legacy.owner(userID, scope.id);
-    return { index: reply };
+    return reply;
+}
+
+/**
+ * @param {object} target Exact installed capability
+ * @param {string} jobID Retained server job identity
+ * @param {object[]} paths Selected file windows
+ * @returns {Promise<object>} Exact protected source view
+ */
+async function sourceView(target, jobID, paths) {
+    const result = await client.request(target, "code_source", { jobID, paths });
+    const source = result?.source;
+    if (
+        result?.ok !== true ||
+        result.targetID !== target.id ||
+        source?.targetID !== target.id ||
+        source.jobID !== jobID ||
+        !/^[a-f0-9]{64}$/.test(source.sourceHash) ||
+        !["javascript", "python"].includes(source.language) ||
+        !Array.isArray(source.files) ||
+        source.files.length !== paths.length ||
+        source.files.some((file, i) => file?.path !== paths[i].path || file.windows?.[0]?.offset !== paths[i].offset) ||
+        JSON.stringify(source).length > 85000
+    )
+        throw problem("projectCodeRecoveryPolicy");
+    return source;
+}
+
+/**
+ * @param {object} row Retained incident authorization
+ * @param {object} value Current installed check
+ * @param {object} evidence Saved incident context
+ * @returns {Promise<void>} Ensure the same application failure is still happening
+ */
+async function ensureIncident(row, value, evidence) {
+    if (
+        value.current.latest?.check_session !== evidence.origin.checkSession ||
+        incidentStatus(value) !== evidence.incident.httpStatus ||
+        (await incidentKey(value, R.knex)) !== row.incident_key
+    )
+        throw problem("projectRecoveryStale");
+}
+
+/**
+ * @param {object} job Reserved AI request
+ * @returns {Promise<void>} Check incident authorization immediately before sending data
+ */
+async function validateIncidentAI(job) {
+    const column = { code_select: "selection_id", code_patch: "generation_id", code_review: "review_id" }[job.kind];
+    const row = await R.knex("project_code_recovery")
+        .where({ project_id: job.project_id, [column]: job.id })
+        .whereNotNull("incident_key")
+        .first();
+    if (!row) return;
+    const phase = { code_select: "selecting", code_patch: "generating", code_review: "reviewing" }[job.kind];
+    if (row.status !== phase || row.cancel_requested || Number(row.expires_at) <= Date.now())
+        throw problem("projectRecoveryStale");
+    const scope = await legacy.owner(job.user_id, row.project_id);
+    const value = await context(scope, { monitorID: row.monitor_id, targetID: row.target_id });
+    const evidence = open(row.project_id, row.source_cipher);
+    if (
+        legacy.fingerprint(value.monitor) !== evidence.monitorFingerprint ||
+        value.target.fingerprint !== evidence.targetFingerprint
+    )
+        throw problem("projectRecoveryDrift");
+    await ensureIncident(row, value, evidence);
 }
 
 /**
@@ -198,33 +446,14 @@ async function preview(userID, request) {
         )
     )
         throw problem("projectCodeRecoveryDescription");
-    const jobID = randomBytes(16).toString("hex");
-    const result = await client.request(value.target, "code_source", { jobID, paths: request.paths });
-    const source = result?.source;
-    if (
-        result?.ok !== true ||
-        result.targetID !== value.target.id ||
-        source?.targetID !== value.target.id ||
-        source.jobID !== jobID ||
-        !/^[a-f0-9]{64}$/.test(source.sourceHash) ||
-        !["javascript", "python"].includes(source.language) ||
-        !Array.isArray(source.files) ||
-        source.files.length !== request.paths.length ||
-        JSON.stringify(source).length > 85000
-    )
-        throw problem("projectCodeRecoveryPolicy");
+    const source = await sourceView(value.target, randomBytes(16).toString("hex"), request.paths);
     const evidence = {
         connection: { revision: connection.revision, mode: connection.mode, model: connection.model },
         checks: await siteChecks(scope, value),
         codeRepair: { source, description: request.description.trim() },
         monitorFingerprint: legacy.fingerprint(value.monitor),
         targetFingerprint: value.target.fingerprint,
-        origin: {
-            state: value.current.state,
-            beatID: value.current.latest?.id || null,
-            checkSession: value.current.latest?.check_session || null,
-            time: observationTime(value.current.latest?.time),
-        },
+        origin: originOf(value),
         limitations: [
             "No production credentials, database content or raw logs. Existing code windows only. A separate failing-before/passing-after test and owner approval are required. HTTP availability does not prove every business function.",
         ],
@@ -283,76 +512,91 @@ async function generate(userID, request, guard) {
             const config = await tx("project_ai").where({ project_id: projectID, state: "verified" }).first();
             if (!config) throw problem("projectAINeedProbe");
             if (config.revision !== saved.aiRevision || current.revision !== saved.projectRevision) throw problem("projectAIEvidenceChanged");
-            const day = ai.bucketDay(current.timezone);
-            const count = await tx("project_ai_job")
-                .where({ project_id: projectID, bucket_day: day })
-                .count({ n: "id" })
-                .first();
-            if (Number(count.n) + 2 > config.daily_limit) throw problem("projectCodeRecoveryBudget");
-            if (
-                (await tx("project_ai_job")
-                    .where({ project_id: projectID })
-                    .whereIn("status", ["queued", "running", "held"])
-                    .first()) ||
-                (await tx("project_code_recovery")
-                    .where({ project_id: projectID })
-                    .whereIn("status", [...working, "planned"])
-                    .first()) ||
-                (await tx("project_site_recovery")
-                    .where({ project_id: projectID })
-                    .whereIn("status", sites.openStatuses)
-                    .first())
-            )
-                throw problem("projectAIBusy");
-            const breaker = await tx("project_code_recovery_target")
-                .where({ project_id: projectID, target_id: saved.targetID })
-                .first();
-            if (breaker?.blocked_at || breaker?.open_id) throw problem("projectRecoveryBlocked");
-            const base = {
-                project_id: projectID,
-                user_id: userID,
-                monitor_id: saved.monitorID,
-                revision: config.revision,
-                project_revision: current.revision,
-                trigger: "manual",
-                bucket_day: day,
-                input_json: "{}",
-                created_at: Date.now(),
-                updated_at: Date.now(),
-            };
-            const [generationID] = await tx("project_ai_job").insert({
-                ...base,
-                kind: "code_patch",
-                status: "queued",
-                code_input_cipher: seal(projectID, saved.evidence),
-            });
-            const [reviewID] = await tx("project_ai_job").insert({ ...base, kind: "code_review", status: "held" });
-            const [jobID] = await tx("project_code_recovery").insert({
-                project_id: projectID,
-                monitor_id: saved.monitorID,
-                target_id: saved.targetID,
-                remote_id: saved.evidence.codeRepair.source.jobID,
-                generation_id: generationID,
-                review_id: reviewID,
-                created_by: userID,
-                project_revision: current.revision,
-                ai_revision: config.revision,
-                status: "generating",
-                source_hash: saved.evidence.codeRepair.source.sourceHash,
-                source_cipher: seal(projectID, saved.evidence),
-                created_at: Date.now(),
-                updated_at: Date.now(),
-                expires_at: Date.now() + 900000,
-            });
-            await tx("project_code_recovery_target")
-                .insert({ project_id: projectID, target_id: saved.targetID, open_id: jobID })
-                .onConflict(["project_id", "target_id"])
-                .merge({ open_id: jobID });
-            await audit(tx, current, "codeRecoverySourceConsented", jobID);
+            const jobID = await enqueueRepair(tx, current, config, saved);
             await guard(tx);
             return { id: jobID };
         })
     );
+}
+
+/**
+ * @param {object} tx Open write transaction
+ * @param {object} scope Authorized owner
+ * @param {object} config Exact verified AI connection
+ * @param {object} saved Authorized input and optional incident identity
+ * @returns {Promise<number>} Retained repair with all AI requests reserved together
+ */
+async function enqueueRepair(tx, scope, config, saved) {
+    const projectID = scope.id;
+    const day = ai.bucketDay(scope.timezone);
+    const count = await tx("project_ai_job").where({ project_id: projectID, bucket_day: day }).count({ n: "id" }).first();
+    const fromIncident = Boolean(saved.incidentKey);
+    if (Number(count.n) + (fromIncident ? 3 : 2) > config.daily_limit)
+        throw problem(fromIncident ? "projectCodeRecoveryIncidentBudget" : "projectCodeRecoveryBudget");
+    if (saved.policyRevision != null) {
+        const automation = require("./ai-automation");
+        const policy = await automation.assistantPolicy(scope, saved.policyRevision, tx);
+        await automation.assistantBudget(tx, policy, day, 3);
+    }
+    if (
+        (await tx("project_ai_job").where({ project_id: projectID }).whereIn("status", ["queued", "running", "held"]).first()) ||
+        (await tx("project_code_recovery").where({ project_id: projectID }).whereIn("status", [...working, "planned"]).first()) ||
+        (await tx("project_site_recovery").where({ project_id: projectID }).whereIn("status", sites.openStatuses).first())
+    )
+        throw problem("projectAIBusy");
+    const breaker = await tx("project_code_recovery_target").where({ project_id: projectID, target_id: saved.targetID }).first();
+    if (breaker?.blocked_at || breaker?.open_id) throw problem("projectRecoveryBlocked");
+
+    const now = Date.now();
+    const base = {
+        project_id: projectID,
+        user_id: scope.owner_id,
+        monitor_id: saved.monitorID,
+        revision: config.revision,
+        project_revision: scope.revision,
+        trigger: saved.policyRevision != null ? "automatic" : "manual",
+        automation_revision: saved.policyRevision ?? null,
+        bucket_day: day,
+        input_json: "{}",
+        status: "held",
+        created_at: now,
+        updated_at: now,
+    };
+    const [selectionID] = fromIncident ? await tx("project_ai_job").insert({ ...base, kind: "code_select" }) : [];
+    const sourceCipher = seal(projectID, saved.evidence);
+    const [generationID] = await tx("project_ai_job").insert({
+        ...base,
+        kind: "code_patch",
+        ...(fromIncident ? {} : { status: "queued", code_input_cipher: sourceCipher }),
+    });
+    const [reviewID] = await tx("project_ai_job").insert({ ...base, kind: "code_review" });
+    const source = saved.evidence.codeRepair?.source;
+    const [jobID] = await tx("project_code_recovery").insert({
+        project_id: projectID,
+        monitor_id: saved.monitorID,
+        target_id: saved.targetID,
+        remote_id: source?.jobID || randomBytes(16).toString("hex"),
+        incident_key: saved.incidentKey || null,
+        selection_id: selectionID || null,
+        automation_revision: saved.policyRevision ?? null,
+        generation_id: generationID,
+        review_id: reviewID,
+        created_by: scope.owner_id,
+        project_revision: scope.revision,
+        ai_revision: config.revision,
+        status: fromIncident ? "collecting" : "generating",
+        source_hash: source?.sourceHash || saved.incidentKey,
+        source_cipher: sourceCipher,
+        created_at: now,
+        updated_at: now,
+        expires_at: now + 900000,
+    });
+    await tx("project_code_recovery_target")
+        .insert({ project_id: projectID, target_id: saved.targetID, open_id: jobID })
+        .onConflict(["project_id", "target_id"])
+        .merge({ open_id: jobID });
+    await audit(tx, scope, fromIncident ? "codeRecoveryIncidentAuthorized" : "codeRecoverySourceConsented", jobID);
+    return jobID;
 }
 
 /**
@@ -370,7 +614,7 @@ async function details(userID, request) {
     const review = await R.knex("project_ai_job").where({ id: row.review_id }).first();
     const result = {
         job: publicJob(row, true),
-        source: open(scope.id, row.source_cipher).codeRepair.source,
+        source: open(scope.id, row.source_cipher).codeRepair?.source || null,
         proposal: generation?.code_result_cipher ? open(scope.id, generation.code_result_cipher) : null,
         review: review?.code_result_cipher ? open(scope.id, review.code_result_cipher) : null,
     };
@@ -560,8 +804,18 @@ class CodeRecoveryWorker extends sites.SiteRecoveryWorker {
      * @returns {Promise<void>} Persist or validate the next guarded phase
      */
     async start() {
+        if (this.starting) return this.starting;
         if (this.token) return;
-        await super.start();
+        this.starting = super.start();
+        try {
+            await this.starting;
+        } catch (error) {
+            this.token = null;
+            this.ready = false;
+            throw error;
+        } finally {
+            this.starting = null;
+        }
     }
     /**
      * @returns {Promise<boolean>} Verified scoped result
@@ -660,14 +914,15 @@ class CodeRecoveryWorker extends sites.SiteRecoveryWorker {
                     revision: R.knex.raw("revision + 1"),
                 });
             await tx("project_ai_job")
-                .whereIn("id", [row.generation_id, row.review_id])
+                .whereIn("id", [row.selection_id, row.generation_id, row.review_id].filter(Boolean))
                 .whereIn("status", ["held", "queued"])
                 .update({ status: "cancelled", error_code: "cancelled", updated_at: this.now() });
             await tx("project_code_recovery_target")
                 .where({ project_id: row.project_id, target_id: row.target_id, open_id: row.id })
                 .update({
                     open_id: null,
-                    ...(["failed", "uncertain", "rolled_back", "rollback_unhealthy"].includes(status)
+                    ...((["uncertain", "rolled_back", "rollback_unhealthy"].includes(status) ||
+                    (status === "failed" && (!row.incident_key || executing.includes(row.status))))
                         ? { blocked_at: this.now() }
                         : {}),
                 });
@@ -681,6 +936,7 @@ class CodeRecoveryWorker extends sites.SiteRecoveryWorker {
     async forward(row) {
         await this.ownsLease();
         const scope = await legacy.owner(row.created_by, row.project_id);
+        if (row.automation_revision != null) await require("./ai-automation").assistantPolicy(scope, row.automation_revision);
         const saved = await R.knex(this.table).where({ id: row.id }).first();
         const config = await R.knex("project_ai")
             .where({ project_id: row.project_id, revision: row.ai_revision, state: "verified" })
@@ -722,7 +978,91 @@ class CodeRecoveryWorker extends sites.SiteRecoveryWorker {
             )
                 throw problem("projectRecoveryStale");
         }
-        return { ...value, evidence };
+        const waitingForObservation = row.status === "collecting" && evidence.waitForRepeat &&
+            value.current.latest?.id === evidence.origin.beatID &&
+            this.now() - evidence.origin.time <= value.monitor.interval * 1750 + 5000;
+        if (row.incident_key && !waitingForObservation) await ensureIncident(row, value, evidence);
+        return { ...value, evidence, waitingForObservation };
+    }
+
+    /**
+     * @param {object} row Retained authorized repair
+     * @param {number} jobID Reserved job for the next step
+     * @param {object} input Exact AI input
+     * @param {string} status Next repair phase
+     * @param {object} extra Retained source or index
+     * @returns {Promise<void>} Queue input and update the repair together
+     */
+    async queueIncidentStep(row, jobID, input, status, extra) {
+        await this.ownsLease();
+        await R.knex.transaction(async (tx) => {
+            const moved = await tx(this.table)
+                .where({ id: row.id, status: row.status, cancel_requested: 0 })
+                .update({ ...extra, status, revision: tx.raw("revision + 1"), updated_at: this.now() });
+            const queued = await tx("project_ai_job").where({ id: jobID, status: "held" }).update({
+                status: "queued",
+                code_input_cipher: seal(row.project_id, input),
+                updated_at: this.now(),
+            });
+            if (moved !== 1 || queued !== 1) throw problem("projectRecoveryStale");
+        });
+    }
+
+    /**
+     * @param {object} row Authorized incident job
+     * @param {object} value Verified repair context
+     * @returns {Promise<void>} Gather an approved source index or fetch the selected windows
+     */
+    async prepareIncident(row, value) {
+        const { target, evidence } = value;
+        if (row.status === "collecting") {
+            const index = await fileIndex(target);
+            if (!index.files.length || !["javascript", "python"].includes(index.language) ||
+                typeof index.version !== "string" || !/^[a-f0-9]{64}$/.test(index.policyHash)) {
+                throw problem("projectCodeRecoveryPolicy");
+            }
+            const route = (evidence.incident.path || "").toLowerCase().split("/").filter((part) => part.length >= 3);
+            const score = (name) => {
+                const lower = name.toLowerCase();
+                return route.filter((part) => lower.includes(part)).length * 2 +
+                    Number(/(?:routes?|views?|pages?|controllers?|handlers?|app|main)[/.]/i.test(lower));
+            };
+            const files = index.files.filter((file) => file.bytes > 0)
+                .sort((a, b) => score(b.path) - score(a.path) || a.path.localeCompare(b.path))
+                .slice(0, 96)
+                .map(({ path, bytes }) => ({ path, bytes }));
+            if (!files.length) {
+                await this.finish(row, "rejected", "projectCodeRecoveryNoPatch");
+                return;
+            }
+            const codeSelection = { files, version: index.version, policyHash: index.policyHash, language: index.language };
+            await this.forward(row);
+            await this.queueIncidentStep(row, row.selection_id, { incident: evidence.incident, codeSelection }, "selecting", {
+                source_cipher: seal(row.project_id, { ...evidence, codeSelection }),
+            });
+            return;
+        }
+
+        const selection = await R.knex("project_ai_job").where({ id: row.selection_id }).first();
+        if (["queued", "running"].includes(selection?.status)) return;
+        if (selection?.status !== "completed" || !selection.code_result_cipher) throw problem("projectCodeRecoveryGeneration");
+        const { codeSelection, ...saved } = evidence;
+        const { paths } = patch.validateSelection(open(row.project_id, selection.code_result_cipher), codeSelection.files);
+        if (!paths.length) {
+            await this.finish(row, "rejected", "projectCodeRecoveryNoPatch");
+            return;
+        }
+        const source = await sourceView(target, row.remote_id, paths.map((path) => ({ path, offset: 0 })));
+        if (source.version !== codeSelection.version || source.policyHash !== codeSelection.policyHash || source.language !== codeSelection.language)
+            throw problem("projectRecoveryDrift");
+        const { httpStatus, path } = evidence.incident;
+        const description = `A confirmed GET request${path ? ` to ${path}` : " to the monitored route"} repeatedly returned HTTP ${httpStatus}. Determine whether the supplied application code can explain it. Decline if you cannot reproduce the actual behavior on an isolated copy.`;
+        const next = { ...saved, codeRepair: { source, description } };
+        await this.forward(row);
+        await this.queueIncidentStep(row, row.generation_id, next, "generating", {
+            source_hash: source.sourceHash,
+            source_cipher: seal(row.project_id, next),
+        });
     }
     /**
      * @param {object} row Retained code repair
@@ -818,7 +1158,8 @@ class CodeRecoveryWorker extends sites.SiteRecoveryWorker {
                 reply = await client.request(target, operation, args);
                 break;
             } catch (error) {
-                if (operation !== "code_status" || error.message !== "projectCodeRecoveryMaintenance" || attempt === 2)
+                if (operation !== "code_status" ||
+                    !["projectCodeRecoveryMaintenance", "projectSiteRecoveryUnavailable"].includes(error.message) || attempt === 2)
                     throw error;
                 await this.sleep(2000);
             }
@@ -858,7 +1199,17 @@ class CodeRecoveryWorker extends sites.SiteRecoveryWorker {
                 "rolling_back",
                 ["applied", "applying"].includes(state.phase) ? { applied_json: JSON.stringify(state) } : {}
             );
-            const reply = state.phase === "rolled_back" ? state : await this.remote(row, target, "code_rollback");
+            let reply = state;
+            if (state.phase !== "rolled_back") {
+                try {
+                    reply = await this.remote(row, target, "code_rollback");
+                } catch (error) {
+                    if (error.message !== "projectSiteRecoveryUnavailable") throw error;
+                    const checked = await this.remote(row, target, "code_status");
+                    reply = ["applied", "applying"].includes(checked.phase)
+                        ? await this.remote(row, target, "code_rollback") : checked;
+                }
+            }
             if (reply.phase !== "rolled_back" || !/^[a-f0-9]{64}$/.test(reply.rollbackHash))
                 throw problem("projectCodeRecoveryUncertain");
             const last = await R.knex("heartbeat").where({ monitor_id: row.monitor_id }).orderBy("id", "desc").first();
@@ -895,6 +1246,11 @@ class CodeRecoveryWorker extends sites.SiteRecoveryWorker {
             if (row.status === "staging") throw problem("projectCodeRecoveryInterrupted");
             const value = await this.forward(row);
             target = value.target;
+            if (value.waitingForObservation) return;
+            if (["collecting", "selecting"].includes(row.status)) {
+                await this.prepareIncident(row, value);
+                return;
+            }
             if (row.status === "generating") {
                 const job = await R.knex("project_ai_job").where({ id: row.generation_id }).first();
                 if (["queued", "running"].includes(job.status)) return;
@@ -933,6 +1289,7 @@ class CodeRecoveryWorker extends sites.SiteRecoveryWorker {
                         .update({
                             status: "queued",
                             code_input_cipher: seal(row.project_id, {
+                                ...(value.evidence.incident ? { incident: value.evidence.incident } : {}),
                                 codeReview: {
                                     source: value.evidence.codeRepair.source,
                                     description: value.evidence.codeRepair.description,
@@ -960,7 +1317,7 @@ class CodeRecoveryWorker extends sites.SiteRecoveryWorker {
                 if (review.status !== "completed" || !review.code_result_cipher)
                     throw problem("projectCodeRecoveryReview");
                 const decision = patch.validateReview(open(row.project_id, review.code_result_cipher));
-                if (decision.verdict !== "accept") {
+                if (decision.verdict !== "accept" || (row.incident_key && decision.findings.some((finding) => finding.severity !== "low"))) {
                     await this.finish(row, "rejected", "projectCodeRecoveryReview");
                     return;
                 }
@@ -987,12 +1344,30 @@ class CodeRecoveryWorker extends sites.SiteRecoveryWorker {
                     updatesDeferredUntilTransferred: true,
                     backupExpiresAt: null,
                 };
-                await this.transition(row, "planned", {
+                const qualified = {
                     plan_json: JSON.stringify(plan),
                     plan_hash: patch.hash(JSON.stringify(plan)),
-                    expires_at: this.now() + 900000,
+                };
+                if (!row.incident_key) {
+                    await this.transition(row, "planned", { ...qualified, expires_at: this.now() + 900000 });
+                    await notify(row.id);
+                    return;
+                }
+
+                await this.forward(row);
+                await R.knex.transaction(async (tx) => {
+                    const scope = await legacy.owner(row.created_by, row.project_id, tx);
+                    const now = this.now();
+                    const breaker = await tx("project_code_recovery_target")
+                        .where({ project_id: row.project_id, target_id: row.target_id, open_id: row.id }).first();
+                    if (!breaker || breaker.blocked_at || scope.revision !== row.project_revision || now >= Number(row.expires_at))
+                        throw problem("projectRecoveryStale");
+                    const updated = await tx(this.table).where({ id: row.id, status: "reviewing", cancel_requested: 0 })
+                        .update({ ...qualified, status: "queued", approved_by: row.created_by, approved_at: now,
+                            revision: tx.raw("revision + 1"), updated_at: now });
+                    if (updated !== 1) throw problem("projectRecoveryStale");
+                    await audit(tx, scope, "codeRecoveryIncidentQualified", row.id);
                 });
-                await notify(row.id);
                 return;
             }
             if (row.status !== "queued") throw problem("projectRecoveryStale");
@@ -1051,6 +1426,12 @@ async function notify(jobID) {
 }
 module.exports = {
     overview,
+    incidentProgress,
+    startIncident,
+    incidentTarget,
+    repairableIncident,
+    awaitsRepeatedApplicationError,
+    validateIncidentAI,
     index,
     preview,
     generate,

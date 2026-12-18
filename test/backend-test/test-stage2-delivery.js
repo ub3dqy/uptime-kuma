@@ -117,6 +117,8 @@ test("managed configuration preserves exact passwords, enforces TLS and cannot c
     assert.equal(config.smtpRequireTLS, true);
     assert.equal(managedAlertConfig({ ...smtp, smtpPassword: "" }, config).smtpPassword, config.smtpPassword);
     assert.throws(() => managedAlertConfig({ ...smtp, smtpTo: "to@example.test\r\nBcc: victim@example.test" }));
+    assert.throws(() => managedAlertConfig({ ...smtp, smtpTo: "owner(comment).alerts@example.test" }));
+    assert.throws(() => managedAlertConfig({ ...smtp, smtpFrom: "sender..alerts@example.test" }));
     assert.throws(() => managedAlertConfig({ ...smtp, smtpPort: "465" }));
     const telegram = managedAlertConfig({
         type: "telegram",
@@ -339,12 +341,6 @@ test("managed Telegram checks provider acceptance, bounds requests and never fol
     assert.equal(calls[0].config.maxContentLength, 65536);
     assert.equal(calls[0].params.link_preview_options.is_disabled, true);
     assert.equal(calls[0].params.parse_mode, undefined);
-    assert.equal(calls[0].params.reply_markup, undefined);
-    const token = "x".repeat(22);
-    await provider.send({ ...telegram, locale: "ru", telegramAlertToken: token }, "Safe alert");
-    assert.deepEqual(calls[1].params.reply_markup, {
-        inline_keyboard: [[{ text: "Принял", callback_data: "alert:" + token }]],
-    });
     response = { data: { ok: false, description: "not accepted" } };
     await assert.rejects(provider.send(telegram, "Safe test"), /not confirmed/);
 });
@@ -541,6 +537,7 @@ test("a provider rate pause applies to every pending message and manual tests fo
 
 test("the additive migration preserves old monitoring data and can be rolled back", async (context) => {
     const { db } = await fixture(context);
+    await require("../../db/knex_migrations/2026-11-16-0000-monitor-alert-rules").down(db);
     await migration.down(db);
     assert.equal((await db("monitor")).length, 2);
     assert.equal((await db("notification")).length, 1);

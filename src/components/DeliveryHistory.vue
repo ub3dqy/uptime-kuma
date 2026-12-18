@@ -1,6 +1,6 @@
 <template>
-    <section class="ws-delivery-history" data-testid="delivery-history">
-        <h3>{{ $t("stage2DeliveryHistory") }}</h3>
+    <details class="ws-delivery-history pm-fold" data-testid="delivery-history">
+        <summary>{{ $t("stage2DeliveryHistory") }}</summary>
         <p v-if="deliveryError" role="status">{{ $t(deliveryError) }}</p>
         <p v-else-if="!deliveryData.channels.length" class="ws-channel-note">
             {{ $t(monitorId ? "stage2NoAssignedChannels" : "workspaceNoChannels") }}
@@ -22,7 +22,7 @@
             </li>
         </ul>
         <p class="ws-channel-note">{{ $t("stage2DeliveryHonesty") }}</p>
-    </section>
+    </details>
 </template>
 <script>
 import deliveryMixin from "../mixins/notification-delivery";

@@ -1,5 +1,6 @@
 const { describe, test } = require("node:test");
 const assert = require("node:assert/strict");
+const { EventEmitter } = require("node:events");
 const { GenericContainer } = require("testcontainers");
 const { SNMPMonitorType } = require("../../server/monitor-types/snmp");
 const { UP } = require("../../src/util");
@@ -73,32 +74,14 @@ describe("SNMPMonitorType", () => {
         }
     );
 
-    test("check() uses SNMPv3 noAuthNoPriv session when version is 3", async () => {
-        const originalCreateV3Session = snmp.createV3Session;
-        const originalCreateSession = snmp.createSession;
-
-        let createV3Called = false;
-        let createSessionCalled = false;
-        let receivedOptions = null;
-
-        // Stub createV3Session
-        snmp.createV3Session = function (_host, _username, options) {
-            createV3Called = true;
-            receivedOptions = options;
-
-            return {
-                on: () => {},
-                close: () => {},
-                // Stop execution after session creation to avoid real network I/O.
-                get: (_oids, cb) => cb(new Error("stop test here")),
-            };
-        };
-
-        // Stub createSession
-        snmp.createSession = function () {
-            createSessionCalled = true;
-            return {};
-        };
+    test("check() uses SNMPv3 noAuthNoPriv and closes a session on error", async (context) => {
+        const session = new EventEmitter();
+        session.close = context.mock.fn();
+        session.get = () => session.emit("error", new Error("local SNMP session error"));
+        const createV3Session = context.mock.method(snmp, "createV3Session", () => session);
+        const createSession = context.mock.method(snmp, "createSession", () => {
+            throw new Error("SNMPv1/v2c should not be used for version 3");
+        });
 
         const monitor = {
             type: "snmp",
@@ -114,15 +97,13 @@ describe("SNMPMonitorType", () => {
         const snmpMonitor = new SNMPMonitorType();
         const heartbeat = {};
 
-        await assert.rejects(() => snmpMonitor.check(monitor, heartbeat), /stop test here/);
-
-        // Assertions
-        assert.strictEqual(createV3Called, true);
-        assert.strictEqual(createSessionCalled, false);
-        assert.strictEqual(receivedOptions.securityLevel, snmp.SecurityLevel.noAuthNoPriv);
-
-        // Restore originals
-        snmp.createV3Session = originalCreateV3Session;
-        snmp.createSession = originalCreateSession;
+        await assert.rejects(() => snmpMonitor.check(monitor, heartbeat), /local SNMP session error/);
+        assert.equal(createV3Session.mock.callCount(), 1);
+        assert.equal(createSession.mock.callCount(), 0);
+        const [host, user, options] = createV3Session.mock.calls[0].arguments;
+        assert.equal(host, monitor.hostname);
+        assert.deepEqual(user, { name: "testuser", level: snmp.SecurityLevel.noAuthNoPriv });
+        assert.equal(options.version, snmp.Version3);
+        assert.equal(session.close.mock.callCount(), 1);
     });
 });

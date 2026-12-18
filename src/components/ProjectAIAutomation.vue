@@ -1,84 +1,83 @@
 <template>
-    <section class="pm-automation" data-testid="ai-automation">
-        <div class="pm-ai-heading">
-            <span class="pm-ai-emblem"><WorkspaceIcon name="activity" /></span>
-            <div>
-                <h3>{{ $t("premiumAutoDiagnosis") }}</h3>
-                <p class="ws-channel-note">
-                    {{
-                        $t(
-                            settings.active
-                                ? "premiumAutoActive"
-                                : settings.enabled
-                                  ? "premiumAutoNeedsConsent"
-                                  : "premiumAutoOff"
-                        )
-                    }}
-                </p>
-            </div>
-        </div>
-        <p>{{ $t("premiumAutoHelp") }}</p>
-        <p v-if="settings.capacityExceeded" class="ws-channel-note">{{ $t("premiumTrackingTruncated") }}</p>
-        <p class="ws-channel-note">{{ $t("premiumAutoLimits") }}</p>
+    <section class="pm-assistant-mode" data-testid="ai-automation" aria-labelledby="assistant-mode-title">
+        <h3 id="assistant-mode-title">{{ $t("assistantModeTitle") }}</h3>
         <p v-if="error" class="ws-form-error" role="alert">{{ $t(error) }}</p>
-        <p v-if="notice" role="status">{{ $t(notice) }}</p>
+        <p v-if="notice" class="ws-channel-note" role="status">{{ $t(notice) }}</p>
+        <p v-if="settings.mode === 'automatic' && !settings.active" class="ws-channel-note" role="status">
+            {{ $t("assistantModePaused") }}
+        </p>
         <form v-if="loaded" @submit.prevent="save">
-            <label class="ws-wizard-checkbox">
-                <input v-model="enabled" type="checkbox" />
-                {{ $t("premiumAutoEnable") }}
-            </label>
-            <fieldset class="pm-auto-monitors">
-                <legend>{{ $t("premiumAutoChecks") }}</legend>
-                <p class="ws-channel-note">{{ $t("premiumAutoChecksHelp") }}</p>
-                <label v-for="monitor in settings.monitors || []" :key="monitor.id" class="ws-wizard-checkbox">
-                    <input v-model="monitorIDs" type="checkbox" :value="monitor.id" />
-                    <span>{{ monitor.name }}</span>
+            <fieldset class="pm-assistant-modes" :disabled="busy || !settings.canSetMode">
+                <legend class="visually-hidden">{{ $t("assistantModeTitle") }}</legend>
+                <label v-for="option in modes" :key="option" :class="{ selected: mode === option }">
+                    <input
+                        v-model="mode"
+                        type="radio"
+                        name="assistant-mode"
+                        :value="option"
+                        :disabled="option === 'automatic' && !connected"
+                    />
+                    <span>
+                        <strong>{{ $t(`assistantMode_${option}`) }}</strong>
+                        <small>
+                            {{
+                                $t(
+                                    option === "automatic" && !connected
+                                        ? "assistantModeNeedsConnection"
+                                        : `assistantModeHelp_${option}`
+                                )
+                            }}
+                        </small>
+                    </span>
                 </label>
-                <p v-if="!settings.monitors?.length" class="ws-channel-note">{{ $t("premiumAutoNoChecks") }}</p>
             </fieldset>
-            <label class="pm-auto-limit">
-                {{ $t("premiumAutoDailyLimit") }}
-                <input v-model.number="dailyLimit" type="number" min="1" max="50" required class="form-control" />
-            </label>
-            <label v-if="enabled" class="ws-wizard-checkbox">
-                <input v-model="consent" type="checkbox" required />
-                {{ $t("premiumAutoConsent") }}
-            </label>
-            <label class="pm-auto-password">
-                {{ $t("Current Password") }}
-                <input
-                    v-model="password"
-                    type="password"
-                    autocomplete="current-password"
-                    maxlength="1024"
-                    class="form-control"
-                    required
-                />
-            </label>
-            <button
-                type="submit"
-                class="ws-button ws-button-primary"
-                :disabled="busy || !password || (enabled && (!consent || !monitorIDs.length))"
-            >
-                {{ $t("premiumAutoSave") }}
-            </button>
+            <details v-if="mode === 'automatic' && settings.canSetMode" class="pm-fold pm-assistant-limit">
+                <summary>{{ $t("assistantModeLimit", { count: dailyLimit }) }}</summary>
+                <label>
+                    {{ $t("premiumAutoDailyLimit") }}
+                    <input v-model.number="dailyLimit" class="form-control" type="number" min="1" max="50" required />
+                </label>
+            </details>
+            <div v-if="changed && settings.canSetMode" class="pm-assistant-mode-actions">
+                <label v-if="mode === 'automatic'">
+                    {{ $t("Current Password") }}
+                    <input
+                        v-model="password"
+                        class="form-control"
+                        type="password"
+                        autocomplete="current-password"
+                        maxlength="1024"
+                        required
+                    />
+                </label>
+                <button
+                    class="ws-button ws-button-primary"
+                    type="submit"
+                    :disabled="busy || (mode === 'automatic' && !password)"
+                >
+                    {{ $t(mode === "automatic" ? "assistantEnableAutomatic" : "assistantEnableManual") }}
+                </button>
+                <p v-if="mode === 'automatic'" class="ws-channel-note">{{ $t("assistantModeConsent") }}</p>
+            </div>
         </form>
     </section>
 </template>
+
 <script>
-import WorkspaceIcon from "./WorkspaceIcon.vue";
 import { projectRequest } from "../project-workflow";
+
 export default {
-    components: { WorkspaceIcon },
-    props: { projectId: { type: Number, required: true } },
+    props: {
+        projectId: { type: Number, required: true },
+        connected: { type: Boolean, required: true },
+    },
     data() {
         return {
+            modes: ["manual", "automatic"],
             settings: {},
             loaded: false,
-            enabled: false,
+            mode: "manual",
             dailyLimit: 3,
-            consent: false,
-            monitorIDs: [],
             password: "",
             busy: false,
             error: "",
@@ -86,45 +85,40 @@ export default {
             generation: 0,
         };
     },
-    watch: {
-        projectId() {
-            this.clear();
-            this.load();
-        },
-        "$root.username"() {
-            this.clear();
-            this.load();
-        },
-        "$root.loggedIn"() {
-            this.clear();
-            this.load();
-        },
-        "$root.socket.connected"() {
-            this.clear();
-            this.load();
+    computed: {
+        changed() {
+            return (
+                this.mode !== this.settings.mode ||
+                (this.mode === "automatic" && (!this.settings.active || this.dailyLimit !== this.settings.dailyLimit))
+            );
         },
     },
+    watch: {
+        projectId: "reload",
+        "$root.username": "reload",
+        "$root.loggedIn": "reload",
+        "$root.socket.connected": "reload",
+    },
     mounted() {
-        this.load();
+        this.reload();
     },
     beforeUnmount() {
         this.clear();
     },
     methods: {
-        /** @returns {void} Discard password and consent when the identity or scope changes. */
+        /** @returns {void} Clear scope-specific credentials and state. */
         clear() {
             this.generation++;
-            this.settings = {};
             this.loaded = false;
+            this.settings = {};
             this.password = "";
-            this.consent = false;
-            this.monitorIDs = [];
             this.error = "";
             this.notice = "";
             this.busy = false;
         },
-        /** @returns {Promise<void>} Read policy without requesting inference. */
-        async load() {
+        /** @returns {Promise<void>} Load the current owner's run mode. */
+        async reload() {
+            this.clear();
             if (!this.$root.loggedIn || !this.$root.socket.connected) return;
             const generation = this.generation;
             try {
@@ -133,20 +127,16 @@ export default {
                 });
                 if (generation !== this.generation) return;
                 this.settings = settings;
-                this.enabled = settings.enabled;
+                this.mode = settings.mode;
                 this.dailyLimit = settings.dailyLimit;
-                this.monitorIDs = settings.monitorIDs;
                 this.loaded = true;
             } catch (error) {
-                if (generation === this.generation) {
-                    this.clear();
-                    this.error = error.message;
-                }
+                if (generation === this.generation) this.error = error.message;
             }
         },
-        /** @returns {Promise<void>} Separate explicit authorization for bounded future analysis. */
+        /** @returns {Promise<void>} Save the explicit one-time authorization for the selected mode. */
         async save() {
-            if (this.busy) return;
+            if (this.busy || !this.changed) return;
             const generation = this.generation;
             const password = this.password;
             this.password = "";
@@ -157,22 +147,16 @@ export default {
                 const { settings } = await projectRequest(this.$root, "projectAIAutomationSave", {
                     projectID: this.projectId,
                     revision: this.settings.revision,
-                    enabled: this.enabled,
+                    mode: this.mode,
                     dailyLimit: this.dailyLimit,
-                    monitorIDs: this.monitorIDs,
-                    consent: this.consent,
+                    consent: this.mode === "automatic",
                     currentPassword: password,
                 });
                 if (generation !== this.generation) return;
                 this.settings = settings;
-                this.consent = false;
-                this.notice = "premiumAutoSaved";
+                this.notice = `assistantModeSaved_${settings.mode}`;
             } catch (error) {
-                if (generation === this.generation) {
-                    this.consent = false;
-                    this.error = error.message;
-                    if (["projectAccessDenied", "projectAuthRequired"].includes(error.message)) this.loaded = false;
-                }
+                if (generation === this.generation) this.error = error.message;
             } finally {
                 if (generation === this.generation) this.busy = false;
             }

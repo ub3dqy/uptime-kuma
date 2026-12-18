@@ -98,11 +98,8 @@ exports.utcToISODateTime = utcToISODateTime;
 exports.utcToLocal = utcToLocal;
 exports.localToUTC = localToUTC;
 exports.intHash = intHash;
-exports.assertJsonataEnabled = assertJsonataEnabled;
-exports.evaluateJsonata = evaluateJsonata;
 exports.evaluateJsonQuery = evaluateJsonQuery;
 const dayjs_1 = __importDefault(require("dayjs"));
-const jsonata_1 = __importDefault(require("jsonata"));
 exports.isDev = process.env.NODE_ENV === "development";
 exports.isNode =
     typeof process !== "undefined" &&
@@ -470,82 +467,8 @@ function intHash(str, length = 10) {
     }
     return ((hash % length) + length) % length;
 }
-function assertJsonataEnabled() {
-    if (process.env.UPTIME_KUMA_DISABLE_JSONATA === "1") {
-        throw new Error("JSONata expression checks are disabled in this build.");
-    }
-}
-async function evaluateJsonata(expression, data) {
-    assertJsonataEnabled();
-    return (0, jsonata_1.default)(expression).evaluate(data);
-}
 async function evaluateJsonQuery(data, jsonPath, jsonPathOperator, expectedValue) {
-    assertJsonataEnabled();
-    let response;
-    try {
-        response = JSON.parse(data);
-    } catch (_a) {
-        response =
-            (typeof data === "object" || typeof data === "number") && !Buffer.isBuffer(data) ? data : data.toString();
-    }
-    try {
-        response = jsonPath ? await evaluateJsonata(jsonPath, response) : response;
-        if (response === null || response === undefined) {
-            throw new Error("Empty or undefined response. Check query syntax and response structure");
-        }
-        if (Array.isArray(response)) {
-            const responseStr = JSON.stringify(response);
-            const truncatedResponse = responseStr.length > 25 ? responseStr.substring(0, 25) + "...]" : responseStr;
-            throw new Error(
-                "JSON query returned the array " +
-                    truncatedResponse +
-                    ", but a primitive value is required. " +
-                    "Modify your query to return a single value via [0] to get the first element or use an aggregation like $count(), $sum() or $boolean()."
-            );
-        }
-        if (typeof response === "object" || response instanceof Date || typeof response === "function") {
-            throw new Error(
-                `The post-JSON query evaluated response from the server is of type ${typeof response}, which cannot be directly compared to the expected value`
-            );
-        }
-        let jsonQueryExpression;
-        switch (jsonPathOperator) {
-            case ">":
-            case ">=":
-            case "<":
-            case "<=":
-                jsonQueryExpression = `$number($.value) ${jsonPathOperator} $number($.expected)`;
-                break;
-            case "!=":
-                jsonQueryExpression = "$.value != $.expected";
-                break;
-            case "==":
-                jsonQueryExpression = "$.value = $.expected";
-                break;
-            case "contains":
-                jsonQueryExpression = "$contains($.value, $.expected)";
-                break;
-            default:
-                throw new Error(`Invalid condition ${jsonPathOperator}`);
-        }
-        const status = await evaluateJsonata(jsonQueryExpression, {
-            value: response.toString(),
-            expected: expectedValue.toString(),
-        });
-        if (status === undefined) {
-            throw new Error(
-                "Query evaluation returned undefined. Check query syntax and the structure of the response data"
-            );
-        }
-        return {
-            status,
-            response,
-        };
-    } catch (err) {
-        response = JSON.stringify(response);
-        response = response && response.length > 50 ? `${response.substring(0, 100)}… (truncated)` : response;
-        throw new Error(`Error evaluating JSON query: ${err.message}. Response from server was: ${response}`);
-    }
+    return require("../server/jsonata-sandbox").evaluateJsonQuery(data, jsonPath, jsonPathOperator, expectedValue);
 }
 exports.TYPES_WITH_DOMAIN_EXPIRY_SUPPORT_VIA_FIELD = {
     http: "url",

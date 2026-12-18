@@ -1,3 +1,5 @@
+const { isMailbox } = require("./utils/mailbox");
+
 /**
  * Validate a positive database identifier without accepting coercion or SQL fragments.
  * @param {unknown} value Untrusted identifier
@@ -61,7 +63,7 @@ function managedAlertConfig(input, previous = null) {
         }
         const from = text(input.smtpFrom);
         const to = text(input.smtpTo);
-        if (![from, to].every((value) => /^[^\s@<>]+@[^\s@<>]+\.[^\s@<>]+$/.test(value))) {
+        if (!isMailbox(from) || !isMailbox(to)) {
             throw new Error("stage2ChannelInvalid");
         }
         let password = input.smtpPassword;

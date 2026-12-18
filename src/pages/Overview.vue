@@ -4,15 +4,11 @@
         :data-testid="servicesPage ? 'workspace-services' : 'workspace-overview'"
     >
         <div class="pm-hero-composition">
-            <div class="ws-heading-row pm-hero-heading">
+            <div class="ws-heading-row">
                 <div>
-                    <p class="ws-eyebrow">
-                        <span class="ws-connection-dot" :class="{ offline: !$root.socket.connected }" />
-                        {{ $t($root.socket.connected ? "workspaceConnected" : "workspaceDisconnected") }}
-                    </p>
                     <h1>{{ $t(servicesPage ? "workspaceServicesTitle" : "workspaceOverviewTitle") }}</h1>
-                    <p class="ws-subtitle">
-                        {{ $t(servicesPage ? "workspaceServicesHelp" : "workspaceOverviewSubtitle") }}
+                    <p v-if="!$root.socket.connected" class="ws-channel-note" role="status">
+                        {{ $t("workspaceDisconnected") }}
                     </p>
                 </div>
                 <div class="ws-heading-actions">
@@ -41,14 +37,12 @@
                     </button>
                 </div>
             </div>
-            <MonitoringLens :connected="$root.socket.connected" />
         </div>
 
         <div v-if="attentionCount" class="ws-attention" role="status">
             <WorkspaceIcon name="warning" />
             <div>
                 <strong>{{ $t("workspaceAttentionCount", { count: attentionCount }) }}</strong>
-                <p>{{ $t("workspaceAttentionHelp") }}</p>
             </div>
             <button type="button" class="ws-button ws-button-quiet" @click="setFilter('attention')">
                 {{ $t("workspaceViewIssues") }}
@@ -230,7 +224,6 @@
 
 <script>
 import WorkspaceIcon from "../components/WorkspaceIcon.vue";
-import MonitoringLens from "../components/MonitoringLens.vue";
 import ObservedNumber from "../components/ObservedNumber.vue";
 import ObservationChart from "../components/ObservationChart.vue";
 import ObservationTrace from "../components/ObservationTrace.vue";
@@ -238,7 +231,7 @@ import { workLabel } from "../site-work.ts";
 import { currentServiceState, isBuiltInDemo, issueExplanation, serviceHost } from "../overview-state.ts";
 
 export default {
-    components: { WorkspaceIcon, MonitoringLens, ObservedNumber, ObservationChart, ObservationTrace },
+    components: { WorkspaceIcon, ObservedNumber, ObservationChart, ObservationTrace },
     props: {
         servicesPage: { type: Boolean, default: false },
     },

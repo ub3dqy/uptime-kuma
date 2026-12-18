@@ -1,7 +1,6 @@
 <template>
     <div class="clients-page">
         <h1>{{ $t("clientGroupsTitle") }}</h1>
-        <p>{{ $t("clientGroupsHelp") }}</p>
         <p v-if="error" class="text-danger" role="alert">{{ error }}</p>
         <p v-if="notice" role="status">{{ notice }}</p>
         <div class="d-flex flex-wrap gap-2 mb-3">
@@ -85,29 +84,37 @@
                 <button class="btn btn-normal" type="button" @click="confirmDelete = false">{{ $t("Cancel") }}</button>
             </div>
         </form>
-        <form v-if="selectedID" class="shadow-box" @submit.prevent="openReport">
-            <h2 class="h5">{{ $t("clientReportTitle") }}</h2>
-            <p v-if="dirty" class="small">{{ $t("clientGroupSaveBeforeReport") }}</p>
-            <div class="row g-3">
-                <div class="col-12 col-sm-6">
-                    <label for="client-report-start" class="form-label">{{ $t("exportHistoryStartUTC") }}</label>
-                    <input
-                        id="client-report-start"
-                        v-model="start"
-                        class="form-control"
-                        type="datetime-local"
-                        required
-                    />
+        <details v-if="selectedID" class="pm-fold" data-testid="client-report-options">
+            <summary>{{ $t("clientReportTitle") }}</summary>
+            <form class="shadow-box" @submit.prevent="openReport">
+                <p v-if="dirty" class="small">{{ $t("clientGroupSaveBeforeReport") }}</p>
+                <div class="row g-3">
+                    <div class="col-12 col-sm-6">
+                        <label for="client-report-start" class="form-label">{{ $t("exportHistoryStartUTC") }}</label>
+                        <input
+                            id="client-report-start"
+                            v-model="start"
+                            class="form-control"
+                            type="datetime-local"
+                            required
+                        />
+                    </div>
+                    <div class="col-12 col-sm-6">
+                        <label for="client-report-end" class="form-label">{{ $t("exportHistoryEndUTC") }}</label>
+                        <input
+                            id="client-report-end"
+                            v-model="end"
+                            class="form-control"
+                            type="datetime-local"
+                            required
+                        />
+                    </div>
                 </div>
-                <div class="col-12 col-sm-6">
-                    <label for="client-report-end" class="form-label">{{ $t("exportHistoryEndUTC") }}</label>
-                    <input id="client-report-end" v-model="end" class="form-control" type="datetime-local" required />
-                </div>
-            </div>
-            <button class="btn btn-primary mt-3" :disabled="dirty || loading || !ready">
-                {{ $t("clientReportOpen") }}
-            </button>
-        </form>
+                <button class="btn btn-primary mt-3" :disabled="dirty || loading || !ready">
+                    {{ $t("clientReportOpen") }}
+                </button>
+            </form>
+        </details>
     </div>
 </template>
 
@@ -149,7 +156,10 @@ export default {
             return Object.values(this.$root.monitorList)
                 .filter(
                     (monitor) =>
-                        monitor.type !== "group" && String(monitor.name ?? "").toLowerCase().includes(this.search.toLowerCase())
+                        monitor.type !== "group" &&
+                        String(monitor.name ?? "")
+                            .toLowerCase()
+                            .includes(this.search.toLowerCase())
                 )
                 .sort((a, b) => String(a.name ?? "").localeCompare(String(b.name ?? "")));
         },

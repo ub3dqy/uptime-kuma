@@ -6,11 +6,11 @@ import path from "node:path";
 const en = JSON.parse(fs.readFileSync("src/lang/en.json"));
 const tr = (key) => en[key];
 
-test("code repair UI: exact source consent, separate review, owner approval, live result, export and rollback", async ({
+test("code repair UI: manual approval and a single click from an incident both verify the live result", async ({
     page,
     baseURL,
 }) => {
-    test.setTimeout(240000);
+    test.setTimeout(300000);
     const socket = io(baseURL, { transports: ["websocket"], reconnection: false, autoConnect: false });
     await new Promise((resolve, reject) => {
         socket.once("info", resolve);
@@ -31,6 +31,7 @@ test("code repair UI: exact source consent, separate review, owner approval, liv
     };
     let projectID;
     let monitorID;
+    let incidentMonitorID;
     try {
         if (await socket.timeout(10000).emitWithAck("needSetup"))
             expect((await socket.timeout(10000).emitWithAck("setup", { username: "admin", password: e2eOwnerPassword, code: getSetupCode() })).ok).toBe(true);
@@ -119,6 +120,7 @@ test("code repair UI: exact source consent, separate review, owner approval, liv
             .locator(".ws-project-tabs")
             .getByRole("button", { name: tr("projectTab_ai"), exact: true })
             .click();
+        await page.locator('[data-testid="project-ai-history"] > summary').click();
         await page
             .getByRole("link", { name: tr("codeRecoveryOpenDetails"), exact: true })
             .first()
@@ -161,10 +163,63 @@ test("code repair UI: exact source consent, separate review, owner approval, liv
         expect(await (await fetch(app.url)).text()).toBe("3");
         expect(fs.readFileSync(app.file, "utf8")).toBe(app.before);
         await expect(panel).toContainText(tr("codeRecoveryRollbackVerified"));
+
+        await test.step("One owner click repairs the confirmed application error", async () => {
+            const incidentURL = new URL("/health/code-incident", app.url).href;
+            const fixturePath = path.join(folder, "site-recovery.json");
+            const fixture = JSON.parse(fs.readFileSync(fixturePath));
+            incidentMonitorID = (await call("projectSaveMonitor", {
+                projectID, name: "One-click repair fixture", type: "http", url: incidentURL, interval: 20, maxretries: 0,
+            })).id;
+            fixture.targets = [{ ...fixture.targets[0], id: "incident-fixture", monitorID: incidentMonitorID, checkURL: incidentURL }];
+            fs.writeFileSync(fixturePath, JSON.stringify(fixture));
+            expect((await fetch(incidentURL)).status).toBe(500);
+            await page.goto(`/projects/${projectID}?section=checks&check=${incidentMonitorID}`);
+            const card = page.getByTestId("incident-card");
+            const button = card.getByRole("button", { name: tr("codeRecoveryIncidentStart"), exact: true });
+            await expect(button).toBeEnabled({ timeout: 45000 });
+            await button.click();
+            await expect(card.getByTestId("incident-code-repair-result")).toContainText(
+                tr("codeRecoveryStatus_succeeded"), { timeout: 85000 }
+            );
+            expect((await fetch(incidentURL)).status).toBe(200);
+            expect(fs.readFileSync(app.file, "utf8")).toBe(app.after);
+            const incident = (await call("projectCodeRecoveryGet", { projectID })).jobs[0];
+            expect(incident.fromIncident).toBe(true);
+            expect(incident.verification.observations).toHaveLength(2);
+            await expect(button).toHaveCount(0);
+            await expect(page.getByTestId("code-owner-confirm")).toHaveCount(0);
+        });
+
+        await test.step("Both modes are visible without unfolding connection settings on a phone", async () => {
+            await page.setViewportSize({ width: 390, height: 844 });
+            await page.goto(`/projects/${projectID}?section=ai`);
+            const settings = page.getByTestId("project-ai");
+            const mode = settings.getByTestId("ai-automation");
+            const manual = mode.getByRole("radio", { name: /^Manual/ });
+            const automatic = mode.getByRole("radio", { name: /^Fully automatic/ });
+            await expect(manual).toBeChecked();
+            await expect(automatic).toBeInViewport();
+            await expect(settings.getByLabel(tr("projectAIModel"), { exact: true })).toBeHidden();
+            await expect(settings.getByTestId("project-ai-history")).toBeInViewport();
+            await automatic.check();
+            const enable = mode.getByRole("button", { name: tr("assistantEnableAutomatic") });
+            await expect(enable).toBeDisabled();
+            await mode.getByLabel("Current Password", { exact: true }).fill(e2eOwnerPassword);
+            await enable.click();
+            await expect(mode.getByRole("status")).toHaveText(tr("assistantModeSaved_automatic"));
+            await page.reload();
+            await expect(automatic).toBeChecked();
+            await manual.check();
+            await mode.getByRole("button", { name: tr("assistantEnableManual") }).click();
+            await expect(mode.getByRole("status")).toHaveText(tr("assistantModeSaved_manual"));
+        });
     } finally {
         await page.close();
         if (projectID && monitorID && socket.connected)
             await call("projectControlMonitor", { projectID, id: monitorID, action: "pause" });
+        if (projectID && incidentMonitorID && socket.connected)
+            await call("projectControlMonitor", { projectID, id: incidentMonitorID, action: "pause" });
         socket.disconnect();
     }
 });

@@ -33,6 +33,7 @@ async function createMonitor(page, baseURL) {
     await page.getByTestId("save-button").click();
     await page.waitForURL("/dashboard/*");
     await expect(page.getByTestId("monitor-status")).toHaveText("Up", { timeout: 20000 });
+    await page.locator('[data-testid="monitor-history"] > summary').click();
 }
 
 test.describe("Retained history CSV", () => {
@@ -112,6 +113,7 @@ test.describe("Retained history CSV", () => {
         await createMonitor(page, baseURL);
         await page.evaluate(() => localStorage.setItem("locale", "ru-RU"));
         await page.reload();
+        await page.locator('[data-testid="monitor-history"] > summary').click();
         await expect(page.getByRole("heading", { name: "Выгрузка истории проверок" })).toBeVisible();
         await page.locator("#export-history-start").fill("2026-01-02T00:00");
         await page.locator("#export-history-end").fill("2026-01-01T00:00");
@@ -183,6 +185,7 @@ test.describe("Retained history CSV", () => {
             await page.evaluate(() => localStorage.setItem("locale", "ru-RU"));
             await page.reload();
             await page.setViewportSize({ width: 390, height: 844 });
+            await page.locator('[data-testid="monitor-history"] > summary').click();
             await page.locator("#export-history-start").fill("2026-01-01T00:00");
             await page.locator("#export-history-end").fill("2026-01-01T00:10");
             await page.getByRole("button", { name: "Рассчитать сводку", exact: true }).click();
@@ -283,7 +286,7 @@ test.describe("Retained history CSV", () => {
     test("preserves formatted descriptions while removing executable HTML", async ({ page, baseURL }) => {
         await createMonitor(page, baseURL);
         const monitorURL = page.url();
-        await page.getByRole("link", { name: "Edit", exact: true }).click();
+        await page.getByRole("link", { name: "Check settings", exact: true }).click();
         await page
             .locator("#description")
             .fill(

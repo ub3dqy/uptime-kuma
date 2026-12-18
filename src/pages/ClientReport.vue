@@ -38,7 +38,6 @@
                         })
                     }}
                 </p>
-                <p class="small">{{ $t("clientReportMembership") }}</p>
                 <p v-if="report.monitors.length === 0" role="status">{{ $t("clientReportEmpty") }}</p>
                 <p>{{ $t("clientReportTotalsHelp", { count: report.monitors.length }) }}</p>
                 <PeriodSummary
@@ -110,6 +109,7 @@
                     </table>
                 </div>
                 <p class="small">{{ $t("clientReportResponseHelp") }}</p>
+                <p class="small">{{ $t("clientReportMembership") }}</p>
             </article>
         </div>
     </main>

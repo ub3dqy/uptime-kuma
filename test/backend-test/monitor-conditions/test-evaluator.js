@@ -14,6 +14,13 @@ describe("Expression Evaluator", () => {
         assert.strictEqual(false, evaluateExpression(expr, { record: "mx2.example.com" }));
     });
 
+    test("evaluateExpression() identifies an unknown operator", () => {
+        const expr = new ConditionExpression("record", "unknown", "example.com");
+        assert.throws(() => evaluateExpression(expr, { record: "example.com" }), {
+            message: /Unexpected expression operator ID 'unknown'.*contains/,
+        });
+    });
+
     test("evaluateExpressionGroup() with AND logic requires all conditions to be true", () => {
         const group = new ConditionExpressionGroup([
             new ConditionExpression("record", "contains", "mx1."),

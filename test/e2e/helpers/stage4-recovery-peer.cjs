@@ -48,10 +48,13 @@ let requests = 0;
 const server = http.createServer((request, response) => {
     requests++;
     try {
-        if (request.url === "/health/code") {
+        if (["/health/code", "/health/code-incident"].includes(request.url)) {
             delete require.cache[require.resolve(apps.code.file)];
-            response.writeHead(200, { "Content-Type": "text/plain", "Cache-Control": "no-store" });
-            response.end(String(require(apps.code.file)(2)));
+            const result = require(apps.code.file)(2);
+            response.writeHead(request.url === "/health/code-incident" && result !== 4 ? 500 : 200, {
+                "Content-Type": "text/plain", "Cache-Control": "no-store",
+            });
+            response.end(String(result));
             return;
         }
         const id = request.url === "/health/first" ? "first" : request.url === "/health/second" ? "second" : null;

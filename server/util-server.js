@@ -1,4 +1,4 @@
-const ping = require("@louislam/ping");
+const ping = require("./modules/ping");
 const { R } = require("redbean-node");
 const {
     log,
@@ -33,7 +33,6 @@ dayjs.extend(require("dayjs/plugin/utc"));
 const { Kafka, SASLOptions } = require("kafkajs");
 const crypto = require("crypto");
 
-const isWindows = process.platform === /^win/.test(process.platform);
 /**
  * Init or reset JWT secret
  * @returns {Promise<Bean>} JWT secret
@@ -145,11 +144,7 @@ exports.pingAsync = function (
                 if (res.alive) {
                     resolve(res.time);
                 } else {
-                    if (isWindows) {
-                        reject(new Error(exports.convertToUTF8(res.output)));
-                    } else {
-                        reject(new Error(res.output));
-                    }
+                    reject(new Error(res.output));
                 }
             })
             .catch((err) => {

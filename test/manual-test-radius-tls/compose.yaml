@@ -1,15 +1,30 @@
-# Start the server:
-#   docker compose up
+# Start only the local TLS test peer with "docker compose up --build".
+# The self-signed certificate and its private key live only in container memory.
 services:
   redis:
-    image: redis:latest
+    build:
+      context: .
+      dockerfile_inline: |
+        FROM redis:8.12.2-alpine3.23@sha256:7c001f908c1ff6b7cb87fabf75dce17abea4de0f4a4a1e26d94a43a7c2a4ddb2
+        RUN apk add --no-cache openssl=3.5.10-r0
+    user: redis
     ports:
-      - "6380:6380"
-    volumes:
-      - ./certs:/certs
-    command: >
-      redis-server
-      --tls-port 6380 --port 0
-      --tls-cert-file /certs/redis.crt
-      --tls-key-file /certs/redis.key
-      --tls-auth-clients no
+      - "127.0.0.1:6380:6380"
+    tmpfs:
+      - /certs:uid=999,gid=1000,mode=0700
+      - /data:uid=999,gid=1000,mode=0700
+    read_only: true
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+    command:
+      - sh
+      - -ec
+      - |
+        umask 077
+        openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -days 1 \
+          -keyout /certs/redis.key -out /certs/redis.crt -subj /CN=localhost \
+          -addext "subjectAltName=DNS:localhost,IP:127.0.0.1"
+        exec redis-server --tls-port 6380 --port 0 --save "" \
+          --tls-cert-file /certs/redis.crt --tls-key-file /certs/redis.key \
+          --tls-auth-clients no

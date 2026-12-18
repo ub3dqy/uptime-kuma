@@ -1,8 +1,7 @@
 <template>
     <section class="ws-project-panel" data-testid="project-account">
-        <p class="ws-eyebrow">{{ $root.username }}</p>
         <h1 class="ws-page-title">{{ $t("projectMyAccount") }}</h1>
-        <p>{{ $t("projectMyAccountHelp") }}</p>
+        <p>{{ $root.username }}</p>
         <p v-if="error" role="alert" class="ws-form-error">{{ $t(error) }}</p>
         <p v-if="saved" role="status" class="ws-test-state">{{ $t("successAuthChangePassword") }}</p>
         <form data-testid="account-password-form" @submit.prevent="save">

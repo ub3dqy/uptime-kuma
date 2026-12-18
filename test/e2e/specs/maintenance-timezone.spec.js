@@ -75,6 +75,7 @@ test.describe("Maintenance timeslot timezone", () => {
         await openMaintenanceForm(page, "Single window", "single", monitorName);
         await page.locator('input[type="datetime-local"]').first().fill("2027-01-05T05:00");
         await page.locator('input[type="datetime-local"]').nth(1).fill("2027-01-05T06:00");
+        await expect(page.locator("#name")).toHaveValue("Single window");
         await page.locator("#monitor-submit-btn").click();
         await page.waitForURL("/maintenance");
 

@@ -48,10 +48,47 @@ function applies(policy, scope, config) {
         policy?.enabled &&
         policy.authorized_by === scope.actor_id &&
         scope.role === "admin" &&
-        policy.project_revision === scope.revision &&
+        (policy.assistant_mode === "automatic" ? scope.owner_id === scope.actor_id : policy.project_revision === scope.revision) &&
         policy.ai_revision === config?.revision &&
-        config.state === "verified"
+        config?.state === "verified"
     );
+}
+
+/**
+ * @param {object} scope Current actor and project
+ * @param {object} db Database connection
+ * @returns {Promise<object|null>} Current owner's full automatic policy
+ */
+async function activeAssistantPolicy(scope, db = R.knex) {
+    const policy = await db("project_ai_automation").where({ project_id: scope.id, assistant_mode: "automatic" }).first();
+    if (!policy) return null;
+    const config = await db("project_ai").where({ project_id: scope.id }).first();
+    return applies(policy, scope, config) ? policy : null;
+}
+
+/**
+ * @param {object} scope Current actor and project
+ * @param {number} revision Owner's saved authorization
+ * @param {object} db Database connection
+ * @returns {Promise<object>} Verified uninterrupted authorization
+ */
+async function assistantPolicy(scope, revision, db = R.knex) {
+    const policy = await activeAssistantPolicy(scope, db);
+    if (policy?.revision !== revision) throw problem("projectChanged");
+    return policy;
+}
+
+/**
+ * @param {object} db Owning transaction
+ * @param {object} policy Current full mode policy
+ * @param {string} day Project accounting day
+ * @param {number} slots Planned external requests
+ * @returns {Promise<void>} Ensure all unattended requests fit the available budget
+ */
+async function assistantBudget(db, policy, day, slots) {
+    const count = await db("project_ai_job").where({ project_id: policy.project_id, bucket_day: day, trigger: "automatic" })
+        .count({ n: "id" }).first();
+    if (Number(count.n) + slots > policy.daily_limit) throw problem("projectAIDailyLimit");
 }
 /**
  * @param {object} monitor Current check
@@ -159,8 +196,10 @@ async function settings(userID, projectID) {
     await permit(userID, projectID, "admin");
     return {
         revision: row?.revision || 0,
+        mode: row?.assistant_mode || "manual",
+        canSetMode: scope.owner_id === userID,
         enabled: Boolean(row?.enabled),
-        active: applies(row, scope, config) && monitors.length <= 200 && eligible.length > 0,
+        active: applies(row, scope, config) && (row.assistant_mode === "automatic" || (monitors.length <= 200 && eligible.length > 0)),
         capacityExceeded: monitors.length > 200,
         dailyLimit: row?.daily_limit || 3,
         authorizedAt: row?.authorized_at || null,
@@ -176,55 +215,60 @@ async function settings(userID, projectID) {
  */
 async function save(userID, request, guard) {
     const projectID = id(request.projectID);
-    await permit(userID, projectID, "admin");
-    if (!(await require("../rate-limiter").loginRateLimiter.pass(null))) throw problem("projectRecoveryRateLimit");
-    const auth = require("../auth");
-    const human = await auth.findHumanByID(userID);
+    const mode = request.mode ?? null;
+    if (mode !== null && !["manual", "automatic"].includes(mode)) throw problem("projectInvalid");
+    const getScope = mode ? require("./recovery").owner : (user, project, db) => permit(user, project, "admin", db);
+    await getScope(userID, projectID);
+    if (mode !== "manual") {
+        if (!(await require("../rate-limiter").loginRateLimiter.pass(null))) throw problem("projectRecoveryRateLimit");
+        const auth = require("../auth");
+        const human = await auth.findHumanByID(userID);
+        if (typeof request.currentPassword !== "string" || request.currentPassword.length > 1024 ||
+            !human || !require("../password-hash").verify(request.currentPassword, auth.passwordFor(human)))
+            throw problem("projectRecoveryPassword");
+    }
+    const enabled = mode ? mode === "automatic" : request.enabled;
+    const selected = mode ? [] : request.monitorIDs;
     if (
-        typeof request.currentPassword !== "string" ||
-        request.currentPassword.length > 1024 ||
-        !human ||
-        !require("../password-hash").verify(request.currentPassword, auth.passwordFor(human))
-    )
-        throw problem("projectRecoveryPassword");
-    if (
-        typeof request.enabled !== "boolean" ||
+        typeof enabled !== "boolean" ||
         !Number.isInteger(request.dailyLimit) ||
         request.dailyLimit < 1 ||
         request.dailyLimit > 50 ||
-        !Array.isArray(request.monitorIDs) ||
-        request.monitorIDs.length > 200 ||
-        request.monitorIDs.some((id) => !Number.isSafeInteger(id) || id < 1) ||
-        new Set(request.monitorIDs).size !== request.monitorIDs.length ||
-        (request.enabled && !request.monitorIDs.length) ||
-        (request.enabled && request.consent !== true)
+        !Array.isArray(selected) ||
+        selected.length > 200 ||
+        selected.some((id) => !Number.isSafeInteger(id) || id < 1) ||
+        new Set(selected).size !== selected.length ||
+        (enabled && !mode && !selected.length) ||
+        (enabled && request.consent !== true)
     )
         throw problem("projectInvalid");
     await R.knex.transaction(async (tx) => {
         await guard(tx);
-        const scope = await permit(userID, projectID, "admin", tx);
+        const scope = await getScope(userID, projectID, tx);
         const row = await tx("project_ai_automation").where({ project_id: projectID }).first();
         const config = await tx("project_ai").where({ project_id: projectID }).first();
         if ((row?.revision || 0) !== request.revision) throw problem("projectChanged");
-        if (request.enabled && (config?.state !== "verified" || config.mode === "off" || !config.secret_cipher))
+        if (!mode && row?.assistant_mode) throw problem("projectInvalid");
+        if (enabled && (config?.state !== "verified" || config.mode === "off" || !config.secret_cipher))
             throw problem("projectAINeedProbe");
-        const owned = request.monitorIDs.length
+        const owned = selected.length
             ? await tx("monitor")
                   .where({ user_id: scope.data_user_id })
-                  .whereIn("id", request.monitorIDs)
+                  .whereIn("id", selected)
                   .whereNot("type", "group")
                   .select("id")
             : [];
-        if (owned.length !== request.monitorIDs.length) throw problem("projectAccessDenied");
+        if (owned.length !== selected.length) throw problem("projectAccessDenied");
         const values = {
             revision: (row?.revision || 0) + 1,
-            enabled: Number(request.enabled),
+            enabled: Number(enabled),
+            assistant_mode: mode,
             authorized_by: userID,
             ai_revision: config?.revision,
             project_revision: scope.revision,
             daily_limit: request.dailyLimit,
-            monitor_ids_json: JSON.stringify([...request.monitorIDs].sort((a, b) => a - b)),
-            authorized_at: request.enabled ? Date.now() : null,
+            monitor_ids_json: JSON.stringify([...selected].sort((a, b) => a - b)),
+            authorized_at: enabled ? Date.now() : null,
             updated_at: Date.now(),
         };
         if (row) await tx("project_ai_automation").where({ project_id: projectID }).update(values);
@@ -232,7 +276,8 @@ async function save(userID, request, guard) {
         await tx("project_ai_job")
             .where({ project_id: projectID, trigger: "automatic", status: "queued" })
             .update({ status: "cancelled", error_code: "changed", updated_at: Date.now() });
-        await audit(tx, scope, request.enabled ? "aiAutomationEnabled" : "aiAutomationDisabled");
+        const action = mode ? `aiAssistantMode_${mode}` : enabled ? "aiAutomationEnabled" : "aiAutomationDisabled";
+        await audit(tx, scope, action);
         await guard(tx);
     });
     if (
@@ -252,7 +297,7 @@ async function save(userID, request, guard) {
  */
 async function claim(db, scope, config, request, day) {
     const policy = await db("project_ai_automation").where({ project_id: scope.id }).first();
-    if (!applies(policy, scope, config) || policy.revision !== request.policyRevision) throw problem("projectChanged");
+    if (!applies(policy, scope, config) || policy.assistant_mode || policy.revision !== request.policyRevision) throw problem("projectChanged");
     if (!includesMonitor(policy, request.monitorID)) throw problem("projectAccessDenied");
     const incident = await db("project_ai_incident")
         .where({ project_id: scope.id, monitor_id: request.monitorID })
@@ -298,6 +343,8 @@ async function validateJob(db, job, requireFailure = false) {
     const scope = await permit(job.user_id, job.project_id, "admin", db);
     const policy = await db("project_ai_automation").where({ project_id: job.project_id }).first();
     const config = await db("project_ai").where({ project_id: job.project_id }).first();
+    if (policy?.assistant_mode === "automatic" && applies(policy, scope, config) && policy.revision === job.automation_revision)
+        return;
     if (
         !applies(policy, scope, config) ||
         policy.revision !== job.automation_revision ||
@@ -345,6 +392,8 @@ class AutomationWorker {
     }
     /** @returns {Promise<void>} Inspect fresh observations only; no remote tools or commands. */
     async scan() {
+        const assistant = require("./incident-assistant");
+        await assistant.advance(() => this.stopped);
         let policies = await R.knex("project_ai_automation")
             .where({ enabled: 1 })
             .where("project_id", ">", this.cursor || 0)
@@ -361,6 +410,10 @@ class AutomationWorker {
                 const scope = await permit(policy.authorized_by, policy.project_id, "admin");
                 const config = await R.knex("project_ai").where({ project_id: scope.id }).first();
                 if (!applies(policy, scope, config)) continue;
+                if (policy.assistant_mode === "automatic") {
+                    await assistant.scan(scope, policy, () => this.stopped);
+                    continue;
+                }
                 const monitors = await R.knex("monitor")
                     .where({ user_id: scope.data_user_id })
                     .orderBy("id")
@@ -450,6 +503,9 @@ module.exports = {
     validateJob,
     confirmedState,
     underMaintenance,
+    activeAssistantPolicy,
+    assistantPolicy,
+    assistantBudget,
     AutomationWorker,
     worker: new AutomationWorker(),
 };

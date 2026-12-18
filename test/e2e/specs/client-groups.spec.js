@@ -92,6 +92,7 @@ test.describe("Client groups and printable reports", () => {
             await page.reload();
             await page.getByRole("button", { name: name + " (2)", exact: true }).click();
             await expect(page.locator("#client-monitor-" + first)).toBeChecked();
+            await page.locator('[data-testid="client-report-options"] > summary').click();
             await page.locator("#client-report-start").fill("2026-10-01T00:00");
             await page.locator("#client-report-end").fill("2026-10-01T00:05");
             await page.getByRole("button", { name: "Open period report", exact: true }).click();
@@ -128,6 +129,7 @@ test.describe("Client groups and printable reports", () => {
         const second = await page.context().newPage();
         await clientsPage(second);
         await second.getByRole("button", { name: "Two editors (0)", exact: true }).click();
+        await page.locator('[data-testid="client-report-options"] > summary').click();
         await page.locator("#client-report-start").fill("2026-10-01T00:00");
         await page.locator("#client-report-end").fill("2026-10-01T00:05");
         await page.getByRole("button", { name: "Open period report", exact: true }).click();

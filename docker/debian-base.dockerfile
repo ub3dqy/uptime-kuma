@@ -1,4 +1,4 @@
-ARG NODE_VERSION=24.22.3
+ARG NODE_VERSION=24.24.0
 
 # Download Apprise deb package
 FROM node:${NODE_VERSION}-bookworm-slim AS download-apprise
@@ -18,7 +18,7 @@ RUN apt-get update && \
 FROM node:${NODE_VERSION}-bookworm-slim AS base2-slim
 ARG TARGETPLATFORM
 
-RUN npm install --global --ignore-scripts --no-fund --no-audit --min-release-age=14 npm@12.2.1
+RUN npm install --global --ignore-scripts --no-fund --no-audit --min-release-age=14 npm@12.2.3
 
 # Specify --no-install-recommends to skip unused dependencies, make the base much smaller!
 # sqlite3 = for debugging
@@ -29,8 +29,10 @@ RUN npm install --global --ignore-scripts --no-fund --no-audit --min-release-age
 # ca-certificates = keep the cert up-to-date
 # sudo = for start service nscd with non-root user
 # nscd = for better DNS caching
-RUN apt update && \
-    apt --yes --no-install-recommends install  \
+# Refresh installed Bookworm packages from the signed repositories before adding utilities.
+RUN apt-get update && \
+    apt-get --yes upgrade && \
+    apt-get --yes --no-install-recommends install \
         sqlite3  \
         ca-certificates \
         iputils-ping  \
@@ -57,7 +59,7 @@ RUN apt update && \
 RUN curl https://pkg.cloudflare.com/cloudflare-main.gpg --output /usr/share/keyrings/cloudflare-main.gpg && \
     echo 'deb [signed-by=/usr/share/keyrings/cloudflare-main.gpg] https://pkg.cloudflare.com/cloudflared bookworm main' | tee /etc/apt/sources.list.d/cloudflared.list && \
     apt update && \
-    apt install --yes --no-install-recommends cloudflared && \
+    apt install --yes --no-install-recommends cloudflared=2026.12.2 && \
     cloudflared version && \
     rm -rf /var/lib/apt/lists/* && \
     apt --yes autoremove

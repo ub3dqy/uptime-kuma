@@ -1,11 +1,7 @@
 <template>
     <div class="ws-projects" data-testid="projects-page">
         <div class="ws-heading-row">
-            <div>
-                <p class="ws-eyebrow">{{ $t("projectWorkspace") }}</p>
-                <h1 class="ws-page-title">{{ $t("projectTitle") }}</h1>
-                <p class="ws-subtitle">{{ $t("projectIntro") }}</p>
-            </div>
+            <h1 class="ws-page-title">{{ $t("projectTitle") }}</h1>
             <button v-if="canCreate" class="ws-button ws-button-primary" @click="creating = !creating">
                 {{ $t("projectCreate") }}
             </button>
@@ -32,28 +28,25 @@
                 {{ $t("projectCreate") }}
             </button>
         </form>
-        <label v-if="projects.length" class="ws-project-picker">
-            {{ $t("projectChoose") }}
-            <select :value="selectedID || ''" class="form-select" @change="select($event.target.value)">
-                <option v-for="item in projects" :key="item.id" :value="item.id">
-                    {{ item.name }} · {{ $t(`projectRole_${item.role}`) }}
-                </option>
-            </select>
-        </label>
+        <div v-if="projects.length" class="ws-project-toolbar">
+            <label class="ws-project-picker">
+                <span class="visually-hidden">{{ $t("projectChoose") }}</span>
+                <select :value="selectedID || ''" class="form-select" @change="select($event.target.value)">
+                    <option v-for="item in projects" :key="item.id" :value="item.id">
+                        {{ item.name }} · {{ $t(`projectRole_${item.role}`) }}
+                    </option>
+                </select>
+            </label>
+            <button
+                v-if="snapshot && !blocked && isAdmin"
+                class="ws-button ws-button-quiet"
+                @click="renaming = !renaming"
+            >
+                {{ $t("projectSettings") }}
+            </button>
+        </div>
         <p v-else-if="!loading" class="ws-channel-note">{{ $t("projectNoAccess") }}</p>
         <div v-if="snapshot && !blocked" :key="snapshot.project.id">
-            <div class="ws-project-heading">
-                <div>
-                    <h2>{{ snapshot.project.name }}</h2>
-                    <p class="ws-channel-note">
-                        {{ $t(`projectRole_${snapshot.project.role}`) }} · {{ snapshot.project.timezone }}
-                        <span v-if="snapshot.project.personal">· {{ $t("projectPersonalWorkspace") }}</span>
-                    </p>
-                </div>
-                <button v-if="isAdmin" class="ws-button ws-button-quiet" @click="renaming = !renaming">
-                    {{ $t("projectSettings") }}
-                </button>
-            </div>
             <form
                 v-if="renaming && isAdmin"
                 class="ws-alert-wizard"
@@ -77,7 +70,7 @@
                 </div>
                 <button class="ws-button ws-button-primary" type="submit" :disabled="busy">{{ $t("Save") }}</button>
             </form>
-            <nav class="ws-project-tabs" :aria-label="$t('projectSections')">
+            <nav v-if="!$root.isMobile" class="ws-project-tabs" :aria-label="$t('projectSections')">
                 <button
                     v-for="tab in visibleTabs"
                     :key="tab"
@@ -89,6 +82,12 @@
                     {{ $t(`projectTab_${tab}`) }}
                 </button>
             </nav>
+            <label v-else class="ws-project-section-picker">
+                <span class="visually-hidden">{{ $t("projectSections") }}</span>
+                <select v-model="section" class="form-select">
+                    <option v-for="tab in visibleTabs" :key="tab" :value="tab">{{ $t(`projectTab_${tab}`) }}</option>
+                </select>
+            </label>
             <section v-if="section === 'checks'" class="ws-project-panel">
                 <div class="ws-heading-row">
                     <h2>{{ $t("workspaceNavServices") }}</h2>
@@ -96,12 +95,9 @@
                         {{ $t("projectAddCheck") }}
                     </button>
                 </div>
-                <p v-if="snapshot.project.personal" class="ws-channel-note">
-                    {{ $t("projectPersonalHelp") }}
-                    <router-link v-if="!$root.projectAccess.projectOnly" to="/dashboard">
-                        {{ $t("projectOpenPersonal") }}
-                    </router-link>
-                </p>
+                <router-link v-if="snapshot.project.personal && !$root.projectAccess.projectOnly" to="/dashboard">
+                    {{ $t("projectOpenPersonal") }}
+                </router-link>
                 <p v-if="snapshot.truncated" class="ws-channel-note">{{ $t("projectFirstChecksOnly") }}</p>
                 <ProjectMonitorEditor
                     v-if="editorOpen && canOperate"
@@ -178,6 +174,12 @@
                     />
                 </div>
             </section>
+            <SharedIncidents
+                v-if="section === 'incidents'"
+                :project-id="snapshot.project.id"
+                :time-zone="snapshot.project.timezone"
+                :can-configure="canOperate"
+            />
             <ProjectMembers v-if="section === 'members' && isAdmin" :project="snapshot.project" @changed="refresh" />
             <ProjectTracking
                 v-if="section === 'tracking'"
@@ -286,6 +288,7 @@ import ProjectAI from "../components/ProjectAI.vue";
 import ProjectRecovery from "../components/ProjectRecovery.vue";
 import ProjectCodeRecovery from "../components/ProjectCodeRecovery.vue";
 import ProjectTracking from "../components/ProjectTracking.vue";
+import SharedIncidents from "../components/SharedIncidents.vue";
 import { projectRequest, projectChannelRequest } from "../project-workflow";
 import { workLabel } from "../site-work.ts";
 export default {
@@ -301,6 +304,7 @@ export default {
         ProjectRecovery,
         ProjectCodeRecovery,
         ProjectTracking,
+        SharedIncidents,
     },
     data() {
         return {
@@ -351,6 +355,7 @@ export default {
         visibleTabs() {
             return [
                 "checks",
+                "incidents",
                 "tracking",
                 "channels",
                 "ai",

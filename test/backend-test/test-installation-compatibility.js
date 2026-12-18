@@ -38,6 +38,20 @@ describe("Installation dependency compatibility", () => {
         assert.equal((await query("SELECT COUNT(*) AS count FROM sample")).count, 1);
     });
 
+    test("MQTT rejects invalid fields before connecting and never includes credentials in the error", async () => {
+        const monitor = new MqttMonitorType();
+        const oversized = "я".repeat(32768);
+        for (const field of ["username", "password", "topic"]) {
+            const topic = field === "topic" ? oversized : "test/health";
+            const settings = field === "topic" ? {} : { [field]: oversized };
+            await assert.rejects(monitor.mqttAsync("127.0.0.1", topic, settings), {
+                message: "Invalid MQTT " + field,
+            });
+        }
+        await assert.rejects(monitor.mqttAsync("127.0.0.1", "", {}), /Invalid MQTT/);
+        await assert.rejects(monitor.mqttAsync("127.0.0.1", "health", { username: "test\0" }), /Invalid MQTT/);
+    });
+
     test("the MQTT monitor receives messages from a loopback broker", { timeout: 15000 }, async (context) => {
         const { Aedes } = await import("aedes");
         const broker = await Aedes.createBroker();

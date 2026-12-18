@@ -1,6 +1,6 @@
 <template>
     <div>
-        <form class="my-4" autocomplete="off" @submit.prevent="saveGeneral">
+        <form class="my-3" autocomplete="off" @submit.prevent="saveGeneral">
             <!-- Client side Timezone -->
             <div class="mb-4">
                 <label for="timezone" class="form-label">
@@ -118,98 +118,99 @@
                         {{ $t("Auto Get") }}
                     </button>
                 </div>
-
-                <div class="form-text"></div>
             </div>
 
-            <!-- Steam API Key -->
-            <div class="mb-4">
-                <label class="form-label" for="steamAPIKey">
-                    {{ $t("Steam API Key") }}
-                </label>
-                <HiddenInput id="steamAPIKey" v-model="settings.steamAPIKey" autocomplete="new-password" />
-                <i18n-t tag="div" keypath="steamApiKeyDescriptionAt" class="form-text">
-                    <template #url>
-                        <a href="https://steamcommunity.com/dev" target="_blank">https://steamcommunity.com/dev</a>
-                    </template>
-                </i18n-t>
-            </div>
-
-            <!-- Globalping API Token -->
-            <div class="mb-4">
-                <label class="form-label" for="globalpingApiToken">
-                    {{ $t("Globalping API Token") }}
-                </label>
-                <HiddenInput
-                    id="globalpingApiToken"
-                    v-model="settings.globalpingApiToken"
-                    autocomplete="new-password"
-                />
-                <i18n-t keypath="globalpingApiTokenDescription" tag="div" class="form-text">
-                    <a href="https://dash.globalping.io" target="_blank">https://dash.globalping.io</a>
-                </i18n-t>
-            </div>
-
-            <!-- DNS Cache (nscd) -->
-            <div v-if="$root.info.isContainer" class="mb-4">
-                <label class="form-label">
-                    {{ $t("enableNSCD") }}
-                </label>
-
-                <div class="form-check">
-                    <input
-                        id="nscdEnable"
-                        v-model="settings.nscd"
-                        class="form-check-input"
-                        type="radio"
-                        name="nscd"
-                        :value="true"
-                        required
-                    />
-                    <label class="form-check-label" for="nscdEnable">
-                        {{ $t("Enable") }}
+            <details class="pm-fold pm-fold-inner">
+                <summary>{{ $t("interfaceIntegrationSettings") }}</summary>
+                <!-- Steam API Key -->
+                <div class="mb-4">
+                    <label class="form-label" for="steamAPIKey">
+                        {{ $t("Steam API Key") }}
                     </label>
+                    <HiddenInput id="steamAPIKey" v-model="settings.steamAPIKey" autocomplete="new-password" />
+                    <i18n-t tag="div" keypath="steamApiKeyDescriptionAt" class="form-text">
+                        <template #url>
+                            <a href="https://steamcommunity.com/dev" target="_blank">https://steamcommunity.com/dev</a>
+                        </template>
+                    </i18n-t>
                 </div>
 
-                <div class="form-check">
-                    <input
-                        id="nscdDisable"
-                        v-model="settings.nscd"
-                        class="form-check-input"
-                        type="radio"
-                        name="nscd"
-                        :value="false"
-                        required
-                    />
-                    <label class="form-check-label" for="nscdDisable">
-                        {{ $t("Disable") }}
+                <!-- Globalping API Token -->
+                <div class="mb-4">
+                    <label class="form-label" for="globalpingApiToken">
+                        {{ $t("Globalping API Token") }}
                     </label>
-                </div>
-            </div>
-
-            <!-- Chrome Executable -->
-            <div class="mb-4">
-                <label class="form-label" for="chrome-executable">
-                    {{ $t("chromeExecutable") }}
-                </label>
-
-                <div class="input-group mb-3">
-                    <input
-                        id="chrome-executable"
-                        v-model="settings.chromeExecutable"
-                        class="form-control"
-                        name="chromeExecutable"
-                        :placeholder="$t('chromeExecutableAutoDetect')"
+                    <HiddenInput
+                        id="globalpingApiToken"
+                        v-model="settings.globalpingApiToken"
+                        autocomplete="new-password"
                     />
-                    <button class="btn btn-outline-primary" type="button" @click="testChrome">
-                        {{ $t("Test") }}
-                    </button>
+                    <i18n-t keypath="globalpingApiTokenDescription" tag="div" class="form-text">
+                        <a href="https://dash.globalping.io" target="_blank">https://dash.globalping.io</a>
+                    </i18n-t>
                 </div>
 
-                <div class="form-text">
-                    {{ $t("chromeExecutableDescription") }}
+                <!-- DNS Cache (nscd) -->
+                <div v-if="$root.info.isContainer" class="mb-4">
+                    <label class="form-label">
+                        {{ $t("enableNSCD") }}
+                    </label>
+
+                    <div class="form-check">
+                        <input
+                            id="nscdEnable"
+                            v-model="settings.nscd"
+                            class="form-check-input"
+                            type="radio"
+                            name="nscd"
+                            :value="true"
+                            required
+                        />
+                        <label class="form-check-label" for="nscdEnable">
+                            {{ $t("Enable") }}
+                        </label>
+                    </div>
+
+                    <div class="form-check">
+                        <input
+                            id="nscdDisable"
+                            v-model="settings.nscd"
+                            class="form-check-input"
+                            type="radio"
+                            name="nscd"
+                            :value="false"
+                            required
+                        />
+                        <label class="form-check-label" for="nscdDisable">
+                            {{ $t("Disable") }}
+                        </label>
+                    </div>
                 </div>
-            </div>
+
+                <!-- Chrome Executable -->
+                <div class="mb-4">
+                    <label class="form-label" for="chrome-executable">
+                        {{ $t("chromeExecutable") }}
+                    </label>
+
+                    <div class="input-group mb-3">
+                        <input
+                            id="chrome-executable"
+                            v-model="settings.chromeExecutable"
+                            class="form-control"
+                            name="chromeExecutable"
+                            :placeholder="$t('chromeExecutableAutoDetect')"
+                        />
+                        <button class="btn btn-outline-primary" type="button" @click="testChrome">
+                            {{ $t("Test") }}
+                        </button>
+                    </div>
+
+                    <div class="form-text">
+                        {{ $t("chromeExecutableDescription") }}
+                    </div>
+                </div>
+            </details>
 
             <!-- Save Button -->
             <div>

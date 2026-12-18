@@ -540,10 +540,8 @@
             </div>
 
             <!-- Past Incidents -->
-            <div v-if="pastIncidentCount > 0" class="past-incidents-section mb-4">
-                <h2 class="past-incidents-title mb-3">
-                    {{ $t("Past Incidents") }}
-                </h2>
+            <details v-if="pastIncidentCount > 0" class="past-incidents-section pm-fold mb-4" :open="enableEditMode">
+                <summary class="past-incidents-title">{{ $t("Past Incidents") }} ({{ pastIncidentCount }})</summary>
 
                 <div class="past-incidents-content">
                     <div
@@ -579,7 +577,7 @@
                         </button>
                     </div>
                 </div>
-            </div>
+            </details>
 
             <!-- Incident Manage Modal -->
             <IncidentManageModal

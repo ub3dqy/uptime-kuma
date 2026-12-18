@@ -1,4 +1,5 @@
 const nodemailer = require("nodemailer");
+const { mailboxes } = require("../utils/mailbox");
 const NotificationProvider = require("./notification-provider");
 const { log } = require("../../src/util");
 
@@ -11,7 +12,17 @@ class SMTP extends NotificationProvider {
     async send(notification, msg, monitorJSON = null, heartbeatJSON = null) {
         const okMsg = "Sent Successfully.";
 
+        const from = mailboxes(notification.smtpFrom, "From");
+        const to = mailboxes(notification.smtpTo, "To");
+        const cc = mailboxes(notification.smtpCC, "Cc");
+        const bcc = mailboxes(notification.smtpBCC, "Bcc");
+        if (from.length !== 1 || !(to.length || cc.length || bcc.length)) {
+            throw new Error("SMTP requires one sender and at least one recipient");
+        }
+
         const config = {
+            disableFileAccess: true,
+            disableUrlAccess: true,
             host: notification.smtpHost,
             port: notification.smtpPort,
             secure: notification.smtpSecure,
@@ -67,12 +78,22 @@ class SMTP extends NotificationProvider {
         // Handle additional headers
         if (notification.smtpAdditionalHeaders) {
             try {
-                config.headers = {
-                    ...config.headers,
-                    ...JSON.parse(notification.smtpAdditionalHeaders),
-                };
-            } catch (err) {
-                throw new Error("Additional Headers is not a valid JSON");
+                config.headers = JSON.parse(notification.smtpAdditionalHeaders);
+            } catch {
+                throw new Error("Invalid JSON in additional SMTP headers");
+            }
+            if (!config.headers || typeof config.headers !== "object" || Array.isArray(config.headers)) {
+                throw new Error("Invalid SMTP headers");
+            }
+            for (const [name, value] of Object.entries(config.headers)) {
+                const values = Array.isArray(value) ? value : [value];
+                if (
+                    !/^[A-Za-z0-9-]+$/.test(name) ||
+                    /^(?:(?:resent-)?(?:from|to|cc|bcc|sender)|return-path)$/i.test(name) ||
+                    values.some((item) => typeof item !== "string" || /[\r\n\0]/.test(item))
+                ) {
+                    throw new Error("Invalid SMTP headers");
+                }
             }
         }
 
@@ -100,10 +121,10 @@ class SMTP extends NotificationProvider {
         // send mail with defined transport object
         let transporter = nodemailer.createTransport(config);
         await transporter.sendMail({
-            from: notification.smtpFrom,
-            cc: notification.smtpCC,
-            bcc: notification.smtpBCC,
-            to: notification.smtpTo,
+            from: from[0],
+            cc,
+            bcc,
+            to,
             subject: subject,
             headers: config.headers,
             // If the email body is custom, and the user wants it, set the email body as HTML

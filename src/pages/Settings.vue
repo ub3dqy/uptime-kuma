@@ -1,5 +1,8 @@
 <template>
     <div class="workspace-settings-page">
+        <h1 v-if="!$root.isMobile || !currentPage" class="mb-3">
+            {{ $t("Settings") }}
+        </h1>
         <div v-if="$root.isMobile && !currentPage" class="settings-shortcuts mb-3">
             <router-link to="/clients" class="nav-link">
                 <font-awesome-icon icon="folder" />
@@ -19,9 +22,6 @@
             <font-awesome-icon icon="chevron-down" rotation="90" aria-hidden="true" />
             {{ $t("Settings") }}
         </router-link>
-        <h1 v-if="!$root.isMobile || !currentPage" class="mb-3">
-            {{ $t("Settings") }}
-        </h1>
 
         <div class="settings-layout" :class="{ 'with-menu': showSubMenu }">
             <nav v-if="showSubMenu" class="settings-menu" :aria-label="$t('Settings')">
@@ -177,7 +177,7 @@ export default {
                 }
 
                 if (this.settings.keepDataPeriodDays === undefined) {
-                    this.settings.keepDataPeriodDays = 180;
+                    this.settings.keepDataPeriodDays = 365;
                 }
 
                 if (this.settings.tlsExpiryNotifyDays === undefined) {

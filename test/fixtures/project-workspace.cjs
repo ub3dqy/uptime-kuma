@@ -117,6 +117,10 @@ async function fixture(context) {
     await require("../../db/knex_migrations/2026-11-03-0100-code-recovery").up(db);
     await require("../../db/knex_migrations/2026-11-16-0000-monitor-alert-rules").up(db);
     await require("../../db/knex_migrations/2026-11-16-0100-add-browser-journeys-and-witness-sites").up(db);
+    await require("../../db/knex_migrations/2026-11-20-0000-shared-incidents").up(db);
+    await require("../../db/knex_migrations/2026-11-20-0100-shared-incident-delivery").up(db);
+    await require("../../db/knex_migrations/2026-12-03-0000-incident-code-recovery").up(db);
+    await require("../../db/knex_migrations/2026-12-03-0100-incident-assistant-modes").up(db);
     const folder = path.resolve(__dirname, "../../private", "project-tests-" + randomBytes(8).toString("hex"));
     fs.mkdirSync(path.dirname(folder), { recursive: true, mode: 0o700 });
     fs.mkdirSync(folder, { mode: 0o700 });

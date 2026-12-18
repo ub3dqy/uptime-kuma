@@ -1,5 +1,5 @@
 const CachePolicy = require("http-cache-semantics");
-const fresh = require("fresh");
+const { fresh } = require("fresh");
 
 const MAX_ENTRIES = 1000;
 const MAX_BYTES = 32 * 1024 * 1024;
@@ -88,7 +88,7 @@ function createCache() {
                     res.setHeader(name, value);
                 }
                 res.setHeader("cache-control", "no-store");
-                if (fresh(req.headers, entry.headers)) {
+                if (fresh(req.headers, res)) {
                     res.statusCode = 304;
                     for (const name of ["content-type", "content-length", "content-encoding", "content-range"]) {
                         res.removeHeader(name);

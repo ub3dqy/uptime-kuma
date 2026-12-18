@@ -1,5 +1,6 @@
 const { MonitorType } = require("./monitor-type");
-const { UP, log, evaluateJsonQuery } = require("../../src/util");
+const { UP, log } = require("../../src/util");
+const { evaluateJsonQuery } = require("../jsonata-sandbox");
 const snmp = require("net-snmp");
 
 class SNMPMonitorType extends MonitorType {
@@ -27,32 +28,33 @@ class SNMPMonitorType extends MonitorType {
                 // (auth/priv protocols, passwords), validation, secure storage,
                 // and database migrations, which is intentionally left for
                 // a follow-up PR to keep this change scoped.
-                sessionOptions.securityLevel = snmp.SecurityLevel.noAuthNoPriv;
-                sessionOptions.username = monitor.snmp_v3_username;
-                session = snmp.createV3Session(monitor.hostname, monitor.snmp_v3_username, sessionOptions);
+                session = snmp.createV3Session(
+                    monitor.hostname,
+                    {
+                        name: monitor.snmp_v3_username,
+                        level: snmp.SecurityLevel.noAuthNoPriv,
+                    },
+                    sessionOptions
+                );
             } else {
                 session = snmp.createSession(monitor.hostname, monitor.radiusPassword, sessionOptions);
             }
 
-            // Handle errors during session creation
-            session.on("error", (error) => {
-                throw new Error(`Error creating SNMP session: ${error.message}`);
-            });
-
             const varbinds = await new Promise((resolve, reject) => {
+                session.on("error", reject);
                 session.get([monitor.snmpOid], (error, varbinds) => {
                     error ? reject(error) : resolve(varbinds);
                 });
             });
-            log.debug(
-                this.name,
-                `SNMP: Received varbinds (Type: ${snmp.ObjectType[varbinds[0].type]} Value: ${varbinds[0].value})`
-            );
-
             if (varbinds.length === 0) {
                 throw new Error(`No varbinds returned from SNMP session (OID: ${monitor.snmpOid})`);
             }
 
+
+            log.debug(
+                this.name,
+                `SNMP: Received varbinds (Type: ${snmp.ObjectType[varbinds[0].type]} Value: ${varbinds[0].value})`
+            );
             if (varbinds[0].type === snmp.ObjectType.NoSuchInstance) {
                 throw new Error(`The SNMP query returned that no instance exists for OID ${monitor.snmpOid}`);
             }

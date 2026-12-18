@@ -64,11 +64,15 @@ async function setup(t, options = {}) {
         request: async (_target, operation, args) => {
             host.calls.push({ operation, args });
             if (host.fail === operation) throw new Error("projectCodeRecoveryBackup");
+            if (operation === "inspect")
+                return { ok: true, targetID: target.id, action: target.action, eligible: false,
+                    currentHash: "d".repeat(64), policyHash: "e".repeat(64), facts: {} };
             if (operation === "code_index")
                 return {
                     ok: true,
                     targetID: target.id,
                     version: "synthetic-version",
+                    policyHash: "e".repeat(64),
                     files: [{ path: file.path, bytes: file.bytes }],
                     language: "javascript",
                 };
@@ -105,6 +109,7 @@ async function setup(t, options = {}) {
             if (operation === "code_rollback") {
                 host.phase = "rolled_back";
                 host.healthy = options.rollbackHealthy !== false;
+                if (host.dropAfterRollback) throw new Error("projectSiteRecoveryUnavailable");
             }
             return {
                 ok: true,
@@ -138,11 +143,15 @@ async function setup(t, options = {}) {
             const body = JSON.parse(input.body);
             requests.push(body);
             const result =
-                body.text.format.name === "code_patch_independent_review"
+                body.text.format.name === "monitor_diagnosis"
+                    ? diagnosis
+                    : body.text.format.name === "incident_code_selection"
+                    ? { paths: options.selection || [file.path] }
+                    : body.text.format.name === "code_patch_independent_review"
                     ? {
                           verdict: options.rejectReview ? "reject" : "accept",
                           summary: "Reviewed the exact behavior fix and regression.",
-                          findings: [],
+                          findings: options.findings || [],
                           limitations: ["Only this reproduction was tested."],
                       }
                     : proposal;

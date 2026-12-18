@@ -1,7 +1,6 @@
 <template>
     <section class="ws-project-panel" data-testid="project-channels">
         <h2>{{ $t("workspaceNavAlerts") }}</h2>
-        <p class="ws-channel-note">{{ $t("projectChannelsHelp") }}</p>
         <p v-if="error" role="alert" class="ws-form-error">{{ $t(error) }}</p>
         <div v-if="canManage" class="ws-wizard-buttons">
             <button class="ws-button ws-button-primary" @click="open('smtp')">{{ $t("workspaceConnectEmail") }}</button>

@@ -1,10 +1,10 @@
 ARG BASE_IMAGE=uptime-kuma-base24:local
-ARG NODE_VERSION=24.22.3
+ARG NODE_VERSION=24.24.0
 
 ############################################
 # Build the healthcheck from source with the current Go toolchain.
 ############################################
-FROM --platform=$BUILDPLATFORM golang:1.27.4-bookworm AS build_healthcheck
+FROM --platform=$BUILDPLATFORM golang:1.27.5-bookworm AS build_healthcheck
 WORKDIR /app
 ARG TARGETOS
 ARG TARGETARCH
@@ -19,7 +19,7 @@ RUN CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH GOARM=${TARGETVARIANT#v} \
 FROM node:${NODE_VERSION}-bookworm-slim AS build
 RUN apt-get update && apt-get install --yes --no-install-recommends python3 make g++ && \
     rm -rf /var/lib/apt/lists/* && mkdir /app && chown node:node /app
-RUN npm install --global --ignore-scripts --no-fund --no-audit --min-release-age=14 npm@12.2.1
+RUN npm install --global --ignore-scripts --no-fund --no-audit --min-release-age=14 npm@12.2.3
 USER node
 WORKDIR /app
 

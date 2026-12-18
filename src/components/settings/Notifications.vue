@@ -1,8 +1,8 @@
 <template>
     <div>
         <NotificationChannels embedded />
-        <div class="my-4 pt-4">
-            <h5 class="my-4 settings-subheading">{{ $t("monitorToastMessagesLabel") }}</h5>
+        <details class="pm-fold pm-fold-inner">
+            <summary>{{ $t("monitorToastMessagesLabel") }}</summary>
             <p>{{ $t("monitorToastMessagesDescription") }}</p>
 
             <div class="my-4">
@@ -32,10 +32,10 @@
                     step="1"
                 />
             </div>
-        </div>
+        </details>
 
-        <div class="my-4 pt-4">
-            <h5 class="my-4 settings-subheading">{{ $t("settingsCertificateExpiry") }}</h5>
+        <details class="pm-fold pm-fold-inner">
+            <summary>{{ $t("settingsCertificateExpiry") }}</summary>
             <p>{{ $t("certificationExpiryDescription") }}</p>
             <p>{{ $t("notificationDescription") }}</p>
             <div class="mt-1 mb-3 ps-2 cert-exp-days col-12 col-xl-6">
@@ -71,10 +71,10 @@
                     {{ $t("Save") }}
                 </button>
             </div>
-        </div>
+        </details>
 
-        <div class="my-4 pt-4">
-            <h5 class="my-4 settings-subheading">{{ $t("settingsDomainExpiry") }}</h5>
+        <details class="pm-fold pm-fold-inner">
+            <summary>{{ $t("settingsDomainExpiry") }}</summary>
             <p>{{ $t("domainExpiryDescription") }}</p>
             <p>{{ $t("notificationDescription") }}</p>
             <div class="mt-1 mb-3 ps-2 cert-exp-days col-12 col-xl-6">
@@ -110,7 +110,7 @@
                     {{ $t("Save") }}
                 </button>
             </div>
-        </div>
+        </details>
     </div>
 </template>
 

@@ -32,7 +32,7 @@
                             </div>
 
                             <!-- Affected Monitors -->
-                            <h2 class="mt-5">{{ $t("Affected Monitors") }}</h2>
+                            <h2 class="mt-4 h5">{{ $t("Affected Monitors") }}</h2>
 
                             <div class="my-3">
                                 <div class="d-flex justify-content-between align-items-center mb-2">
@@ -68,45 +68,46 @@
                             </div>
 
                             <!-- Status pages to display maintenance info on -->
-                            <h2 class="mt-5">{{ $t("Status Pages") }}</h2>
-                            {{ $t("affectedStatusPages") }}
+                            <details class="pm-fold pm-fold-inner">
+                                <summary>{{ $t("Status Pages") }}</summary>
 
-                            <div class="my-3">
-                                <!-- Show on all pages -->
-                                <div class="form-check mb-2">
-                                    <input
-                                        id="show-on-all-pages"
-                                        v-model="showOnAllPages"
-                                        class="form-check-input"
-                                        type="checkbox"
-                                    />
-                                    <label class="form-check-label" for="show-on-all-pages">
-                                        {{ $t("All Status Pages") }}
-                                    </label>
+                                <div class="my-3">
+                                    <!-- Show on all pages -->
+                                    <div class="form-check mb-2">
+                                        <input
+                                            id="show-on-all-pages"
+                                            v-model="showOnAllPages"
+                                            class="form-check-input"
+                                            type="checkbox"
+                                        />
+                                        <label class="form-check-label" for="show-on-all-pages">
+                                            {{ $t("All Status Pages") }}
+                                        </label>
+                                    </div>
+
+                                    <div v-if="!showOnAllPages">
+                                        <VueMultiselect
+                                            id="selected_status_pages"
+                                            v-model="selectedStatusPages"
+                                            :aria-label="$t('Status Pages')"
+                                            :name="$t('Status Pages')"
+                                            :options="selectedStatusPagesOptions"
+                                            track-by="id"
+                                            label="name"
+                                            :multiple="true"
+                                            :close-on-select="false"
+                                            :clear-on-select="false"
+                                            :preserve-search="true"
+                                            :placeholder="$t('Select status pages...')"
+                                            :preselect-first="false"
+                                            :max-height="600"
+                                            :taggable="false"
+                                        ></VueMultiselect>
+                                    </div>
                                 </div>
+                            </details>
 
-                                <div v-if="!showOnAllPages">
-                                    <VueMultiselect
-                                        id="selected_status_pages"
-                                        v-model="selectedStatusPages"
-                                        :aria-label="$t('Status Pages')"
-                                        :name="$t('Status Pages')"
-                                        :options="selectedStatusPagesOptions"
-                                        track-by="id"
-                                        label="name"
-                                        :multiple="true"
-                                        :close-on-select="false"
-                                        :clear-on-select="false"
-                                        :preserve-search="true"
-                                        :placeholder="$t('Select status pages...')"
-                                        :preselect-first="false"
-                                        :max-height="600"
-                                        :taggable="false"
-                                    ></VueMultiselect>
-                                </div>
-                            </div>
-
-                            <h2 class="mt-5">{{ $t("Date and Time") }}</h2>
+                            <h2 class="mt-4 h5">{{ $t("Date and Time") }}</h2>
 
                             <!-- Strategy -->
                             <div class="my-3">
@@ -643,6 +644,10 @@ export default {
         },
     },
     mounted() {
+        if (this.isAdd) {
+            this.init();
+        }
+
         this.$root.getMonitorList((res) => {
             if (res.ok) {
                 Object.values(this.$root.monitorList)
@@ -676,7 +681,9 @@ export default {
                         });
                     });
             }
-            this.init();
+            if (!this.isAdd) {
+                this.init();
+            }
         });
     },
     methods: {

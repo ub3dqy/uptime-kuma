@@ -1,6 +1,6 @@
 const { BeanModel } = require("redbean-node/dist/bean-model");
 const { R } = require("redbean-node");
-const cheerio = require("cheerio");
+const { parse, parseFragment, serialize, defaultTreeAdapter: tree, html } = require("parse5");
 const { UptimeKumaServer } = require("../uptime-kuma-server");
 const jsesc = require("jsesc");
 const analytics = require("../analytics/analytics");
@@ -20,6 +20,18 @@ const {
     DOWN,
     INCIDENT_PAGE_SIZE,
 } = require("../../src/util");
+
+/**
+ * Set a single attribute on an HTML element without parsing its value as markup.
+ * @param {object} node Parsed element
+ * @param {string} name Attribute name
+ * @param {string} value Attribute text
+ * @returns {void}
+ */
+function setAttribute(node, name, value) {
+    node.attrs = node.attrs.filter((attr) => attr.name !== name);
+    node.attrs.push({ name, value });
+}
 
 class StatusPage extends BeanModel {
     /**
@@ -158,57 +170,67 @@ class StatusPage extends BeanModel {
      * @returns {Promise<string>} the rendered html
      */
     static async renderHTML(indexHTML, statusPage) {
-        const $ = cheerio.load(indexHTML);
-
+        const document = parse(indexHTML);
+        const root = document.childNodes.find((node) => node.tagName === "html");
+        const head = root.childNodes.find((node) => node.tagName === "head");
+        const title = String(statusPage.title ?? "");
         const description155 = marked(statusPage.description ?? "")
             .replace(/<[^>]+>/gm, "")
             .trim()
             .substring(0, 155);
 
-        $("title").text(statusPage.title);
-        $("meta[name=description]").attr("content", description155);
-
-        if (statusPage.icon) {
-            $("link[rel=icon]").attr("href", statusPage.icon).removeAttr("type");
-
-            $("link[rel=apple-touch-icon]").remove();
+        // Only update the document head. Let the serializer escape all text and attribute values.
+        for (const node of [...head.childNodes]) {
+            if (node.tagName === "title") {
+                for (const child of [...node.childNodes]) {
+                    tree.detachNode(child);
+                }
+                tree.insertText(node, title);
+            } else if (node.tagName === "meta" && node.attrs.some((a) => a.name === "name" && a.value === "description")) {
+                setAttribute(node, "content", description155);
+            } else if (node.tagName === "link") {
+                const rel = node.attrs.find((a) => a.name === "rel")?.value;
+                if (rel === "manifest") {
+                    setAttribute(node, "href", `/api/status-page/${statusPage.slug}/manifest.json`);
+                } else if (statusPage.icon && rel === "icon") {
+                    setAttribute(node, "href", statusPage.icon);
+                    node.attrs = node.attrs.filter((attr) => attr.name !== "type");
+                } else if (statusPage.icon && rel === "apple-touch-icon") {
+                    tree.detachNode(node);
+                }
+            }
         }
-
-        const head = $("head");
 
         if (analytics.isValidAnalyticsConfig(statusPage)) {
-            let escapedAnalyticsScript = analytics.getAnalyticsScript(statusPage);
-            head.append($(escapedAnalyticsScript));
+            const fragment = parseFragment(head, analytics.getAnalyticsScript(statusPage));
+            for (const child of [...fragment.childNodes]) {
+                tree.detachNode(child);
+                tree.appendChild(head, child);
+            }
         }
 
-        // OG Meta Tags
-        let ogTitle = $('<meta property="og:title" content="" />').attr("content", statusPage.title);
-        head.append(ogTitle);
+        for (const [property, content] of [
+            ["og:title", title],
+            ["og:description", description155],
+            ["og:type", "website"],
+        ]) {
+            tree.appendChild(head, tree.createElement("meta", html.NS.HTML, [
+                { name: "property", value: property },
+                { name: "content", value: content },
+            ]));
+        }
 
-        let ogDescription = $('<meta property="og:description" content="" />').attr("content", description155);
-        head.append(ogDescription);
-
-        let ogType = $('<meta property="og:type" content="website" />');
-        head.append(ogType);
-
-        // Preload data
-        // Add jsesc, fix https://github.com/louislam/uptime-kuma/issues/2186
+        // Script text is raw HTML. Escape the data in JavaScript context before inserting it.
         const escapedJSONObject = jsesc(await StatusPage.getStatusPageData(statusPage), {
             isScriptContext: true,
         });
-
-        const script = $(`
-            <script id="preload-data" data-json="{}">
-                window.preloadData = ${escapedJSONObject};
-            </script>
-        `);
-
-        head.append(script);
-
-        // manifest.json
-        $("link[rel=manifest]").attr("href", `/api/status-page/${statusPage.slug}/manifest.json`);
-
-        return $.root().html();
+        const script = tree.createElement("script", html.NS.HTML, [
+            { name: "id", value: "preload-data" },
+            { name: "data-json", value: "{}" },
+        ]);
+        tree.insertText(script, "window.preloadData = " + escapedJSONObject + ";");
+        tree.appendChild(head, script);
+        return serialize(document);
     }
 
     /**
@@ -586,7 +608,7 @@ class StatusPage extends BeanModel {
             }
 
             return publicMaintenanceList;
-        } catch (error) {
+        } catch {
             return [];
         }
     }

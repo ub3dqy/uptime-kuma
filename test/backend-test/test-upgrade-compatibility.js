@@ -4,6 +4,7 @@ const fs = require("node:fs/promises");
 const os = require("node:os");
 const path = require("node:path");
 const http = require("node:http");
+const { execFile } = require("node:child_process");
 const { promisify } = require("node:util");
 const { Database } = require("../../server/utils/sqlite-driver");
 const { Cron, expandLegacyPlaceholders } = require("../../server/utils/maintenance-cron");
@@ -207,9 +208,57 @@ test("OAuth preserves both authentication methods, expiry and redirect refusal w
     await assert.rejects(getToken(endpoint, id, secret, "", "", "none"), /Unsupported OAuth/);
 });
 
+test("release download replaces dist only after extraction completes", async (context) => {
+    const directory = await fs.mkdtemp(path.join(os.tmpdir(), "kuma-release-download-"));
+    context.after(() => fs.rm(directory, { recursive: true, force: true, maxRetries: 4, retryDelay: 100 }));
+    const current = path.join(directory, "dist");
+    const original = path.join(directory, "prepared");
+    const archive = path.join(directory, "dist.tar.gz");
+    await fs.mkdir(current);
+    await fs.mkdir(path.join(original, "dist"), { recursive: true });
+    await fs.writeFile(path.join(current, "index.html"), "existing build");
+    await fs.writeFile(path.join(original, "dist", "index.html"), "new build");
+    await require("tar").create({ file: archive, gzip: true, cwd: original }, ["dist"]);
+
+    const download = path.resolve(__dirname, "../../extra/download-dist.js");
+    const fixture = [
+        'const fs = require("node:fs");',
+        'const archive = fs.readFileSync(process.argv[2]);',
+        'globalThis.fetch = async () => {',
+        '    if (process.argv[3] !== "interrupted") return new Response(archive);',
+        '    return new Response(new ReadableStream({',
+        '        start(stream) { stream.enqueue(archive.subarray(0, 32)); },',
+        '        pull(stream) { stream.error(new Error("Fixture transfer interrupted")); },',
+        '    }));',
+        '};',
+        'if (process.argv[3] === "blocked-swap") {',
+        '    const paths = require("node:path");',
+        '    const move = fs.promises.rename;',
+        '    fs.promises.rename = async (from, to) => {',
+        '        if (from.endsWith(paths.join("unpacked", "dist"))) throw new Error("Fixture build swap blocked");',
+        '        return move(from, to);',
+        '    };',
+        '}',
+    ].join("\n");
+    const preload = path.join(directory, "fixture.cjs");
+    await fs.writeFile(preload, fixture, { flag: "wx" });
+    const run = (mode) => promisify(execFile)(process.execPath, ["--require", preload, download, archive, mode], {
+        cwd: directory,
+        timeout: 15000,
+    });
+
+    await assert.rejects(run("interrupted"), /Fixture transfer interrupted/);
+    assert.equal(await fs.readFile(path.join(current, "index.html"), "utf8"), "existing build");
+    await assert.rejects(run("blocked-swap"), /Fixture build swap blocked/);
+    assert.equal(await fs.readFile(path.join(current, "index.html"), "utf8"), "existing build");
+    await run("complete");
+    assert.equal(await fs.readFile(path.join(current, "index.html"), "utf8"), "new build");
+    assert.ok(!(await fs.readdir(directory)).some((name) => name.startsWith(".kuma-dist-")));
+});
+
 test("test-container archive traversal preserves glob filters with current Minimatch", async (context) => {
     const directory = await fs.mkdtemp(path.join(os.tmpdir(), "kuma-archive-"));
-    context.after(() => fs.rm(directory, { recursive: true, force: true }));
+    context.after(() => fs.rm(directory, { recursive: true, force: true, maxRetries: 4, retryDelay: 100 }));
     const source = path.join(directory, "source");
     const destination = path.join(directory, "destination");
     await fs.mkdir(path.join(source, "nested"), { recursive: true });

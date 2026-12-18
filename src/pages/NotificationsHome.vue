@@ -1,8 +1,8 @@
 <template>
     <div>
         <NotificationChannels />
-        <div class="workspace-alerts-intro"><IndependentWitness /></div>
         <div class="workspace-alert-settings">
+            <IndependentWitness />
             <router-link to="/settings/notifications" class="ws-button ws-button-quiet">
                 <WorkspaceIcon name="settings" />
                 {{ $t("workspaceAdvancedAlerts") }}

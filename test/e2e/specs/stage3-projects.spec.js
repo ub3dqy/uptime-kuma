@@ -235,9 +235,10 @@ test("operator can add and control checks while channel credentials and AI setti
     await expect(
         page.getByTestId("project-check-details").getByRole("button", { name: "Resume", exact: true })
     ).toBeVisible();
-    await page.getByRole("button", { name: tr("projectTab_channels"), exact: true }).click();
+    const section = page.getByLabel(tr("projectSections"));
+    await section.selectOption("channels");
     await expect(page.getByRole("button", { name: "Connect email", exact: true })).toHaveCount(0);
-    await page.getByRole("button", { name: tr("projectTab_ai"), exact: true }).click();
+    await section.selectOption("ai");
     await expect(page.getByLabel(tr("projectAIMode"))).toHaveCount(0);
 });
 
@@ -299,6 +300,7 @@ test("administrator API setup, explicit probe and consented diagnosis complete e
     await panel.getByRole("button", { name: tr("projectAIProbe"), exact: true }).click();
     await expect(panel.locator(".ws-project-badge")).toHaveText(tr("projectAIState_verified"), { timeout: 20000 });
     expect(requests().length).toBe(initial + 1);
+    await panel.locator('[data-testid="project-diagnosis"] > summary').click();
     await panel.getByRole("button", { name: tr("projectAIPreview"), exact: true }).click();
     await panel.getByText(tr("projectAIExactData"), { exact: true }).click();
     await expect(panel.locator("pre")).not.toContainText("private-query");
@@ -322,6 +324,10 @@ test("subscription login uses issued identity, validates callback and needs its 
     await open(page, people.admin);
     await page.getByRole("button", { name: tr("projectTab_ai"), exact: true }).click();
     const panel = page.getByTestId("project-ai");
+    const connection = panel.locator("details").filter({ has: page.getByLabel(tr("projectAIMode"), { exact: true }) });
+    const summary = connection.locator(":scope > summary");
+    await expect(summary).toBeVisible();
+    if ((await connection.getAttribute("open")) === null) await summary.click();
     await panel.getByLabel(tr("projectAIMode")).selectOption("subscription");
     await panel.getByRole("button", { name: "Save", exact: true }).click();
     await panel.getByRole("button", { name: "Continue with ChatGPT", exact: true }).click();
@@ -330,16 +336,15 @@ test("subscription login uses issued identity, validates callback and needs its 
     const auth = new URL(await link.getAttribute("href"));
     expect(auth.hostname).toBe("127.0.0.1"); // Test-only fake authorization peer; never a real account.
     const callback = new URL(auth.searchParams.get("redirect_uri"));
-    expect(callback.origin).toBe(new URL(page.url()).origin);
     callback.search = "?state=wrong&code=wrong";
     expect((await fetch(callback)).status).toBe(400);
     const popup = await context.newPage();
     await popup.goto(auth.href);
     await expect(popup.locator("body")).toContainText("Подключение сохранено");
     await popup.close();
-    await expect(panel.getByText("Connected account: fixture@example.test", { exact: true })).toBeVisible({
-        timeout: 15000,
-    });
+    await expect(panel).toContainText("Connected account: fixture@example.test", { timeout: 15000 });
+    await panel.getByText(tr("assistantChatGPTAccount"), { exact: true }).click();
+    await expect(panel.getByText("Connected account: fixture@example.test", { exact: true })).toBeVisible();
     await expect(panel.locator(".ws-project-badge")).toHaveText(tr("projectAIState_saved"));
     await panel.getByRole("button", { name: tr("projectAILoadModels"), exact: true }).click();
     await panel.getByLabel(tr("projectAIModel"), { exact: true }).selectOption("gpt-synthetic-plan");

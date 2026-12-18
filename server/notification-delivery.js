@@ -5,6 +5,8 @@ const { serviceHost, issueExplanation, currentServiceState } = require("../src/o
 const { readNotificationConfig, protectNotificationConfig } = require("./notification-config");
 const { workFromBeat } = require("../src/site-work.ts");
 const escalation = require("./notification-escalation");
+const shared = require("./shared-incident-delivery");
+const Telegram = require("./notification-providers/telegram");
 
 const openStates = ["queued", "sending"];
 
@@ -116,9 +118,15 @@ class DeliveryQueue {
             .where("updated_at", "<", this.now() - 120000)
             .update({ status: "uncertain", error_code: "interrupted", updated_at: this.now() });
         await escalation.scheduleDue(this.db, this.now());
+        const telegram = new Telegram();
+        const editIncident = this.options.editIncident ||
+            ((settings, payload, messageID) => telegram.sharedIncident(settings, payload, messageID));
+        await shared.editOne(this.db, this.now(), editIncident, deliveryFailure)
+            .catch(() => this.options.onError?.("notificationQueueUnavailable"));
         const job = await this.db("notification_delivery")
             .where({ status: "queued" })
             .where("next_attempt_at", "<=", this.now())
+            .orderBy("next_attempt_at")
             .orderBy("id")
             .first();
         if (!job) {
@@ -130,7 +138,7 @@ class DeliveryQueue {
         if (!claimed) {
             return;
         }
-        const finish = (status, errorCode = null, extra = {}, ack = false) =>
+        const finish = (status, errorCode = null, extra = {}, ack = false, incidentSubmission = null) =>
             this.db.transaction(async (tx) => {
                 const now = this.now();
                 const changed = await tx("notification_delivery")
@@ -141,6 +149,9 @@ class DeliveryQueue {
                         .where({ delivery_id: job.id })
                         .update({ due_at: now + escalation.waitTime });
                 }
+                if (changed && incidentSubmission) {
+                    await shared.submitted(tx, job, incidentSubmission.messageID, incidentSubmission.payload, now);
+                }
             });
         const channel = await this.db("notification").where({ id: job.notification_id, user_id: job.user_id }).first();
         if (!channel || channel.delivery_revision !== job.revision) {
@@ -150,6 +161,24 @@ class DeliveryQueue {
         const ack = await escalation.activeAlert(this.db, job);
         const event = job.kind === "fallback" ? await escalation.originalEvent(this.db, job) : job;
         if (!event) {
+            await finish("cancelled", "changed");
+            return;
+        }
+        const stored = JSON.parse(channel.config);
+        const envelope = stored.projectEncryption;
+        const grouped = envelope?.projectID && stored.type === "telegram"
+            ? await shared.decision(this.db, job, envelope?.projectID, ack, this.now())
+            : null;
+        if (grouped?.covered) {
+            await finish("cancelled", "grouped");
+            return;
+        }
+        if (grouped?.defer) {
+            await finish("queued", null, { attempts: job.attempts, next_attempt_at: this.now() + 2000 });
+            return;
+        }
+        const groupedFallback = job.kind === "fallback" ? await shared.fallback(this.db, event) : null;
+        if (groupedFallback?.irrelevant) {
             await finish("cancelled", "changed");
             return;
         }
@@ -184,7 +213,8 @@ class DeliveryQueue {
                 await finish("cancelled", "maintenance");
                 return;
             }
-            if (["down", "up", "work"].includes(event.kind)) {
+            if (["down", "up", "work"].includes(event.kind) && !groupedFallback &&
+                !(grouped?.incident && grouped.members.length > 1)) {
                 const latest = await this.db("heartbeat")
                     .where({ monitor_id: job.monitor_id })
                     .orderBy("time", "desc")
@@ -217,7 +247,6 @@ class DeliveryQueue {
         }
         try {
             const config = managedAlertConfig(readNotificationConfig(current));
-            const envelope = JSON.parse(current.config).projectEncryption;
             const validActor = async () => {
                 if (job.kind === "recovery") return validSiteRecovery(this.db, job, envelope);
                 if (job.kind !== "test" || !envelope) {
@@ -278,8 +307,28 @@ class DeliveryQueue {
             if (ack && config.type === "telegram") {
                 config.telegramAlertToken = ack.token;
             }
-            await send(config, job.payload);
-            await finish("submitted", null, {}, Boolean(ack));
+            if (grouped?.incident && await shared.reserve(this.db, grouped.incident, job)) {
+                const summary = grouped.members.length > 1
+                    ? shared.message(grouped.incident, grouped.members, config.locale)
+                    : job.payload;
+                const sendIncident = this.options.send || ((settings, payload) => telegram.sharedIncident(settings, payload));
+                const result = await sendIncident(config, summary);
+                if (!Number.isSafeInteger(result?.messageID) || result.messageID <= 0) {
+                    throw new Error("Telegram message identity unavailable");
+                }
+                await finish("submitted", null, {}, Boolean(ack), { messageID: result.messageID, payload: summary });
+            } else {
+                const summary = groupedFallback
+                    ? shared.message(groupedFallback.incident, groupedFallback.members, config.locale)
+                    : job.payload;
+                if (!this.options.send && ack && config.type === "telegram") {
+                    // The stored config validator discards the ephemeral acknowledgement token.
+                    await telegram.send(config, summary);
+                } else {
+                    await send(config, summary);
+                }
+                await finish("submitted", null, {}, Boolean(ack));
+            }
         } catch (error) {
             const status = error?.response?.status;
             const rejected = ack && (error?.telegramRejected === true || (status >= 400 && status < 500 && status !== 408));
@@ -335,7 +384,8 @@ class DeliveryQueue {
         return this.db.transaction(async (tx) => {
             await guard(tx);
             const channel = await tx("notification").where({ id: notificationID, user_id: userID }).first();
-            if (!channel || readNotificationConfig(channel).managedDelivery !== true) {
+            const config = channel && readNotificationConfig(channel);
+            if (!config || config.managedDelivery !== true) {
                 throw new Error("stage2ChannelNotFound");
             }
             if (revision !== null && channel.delivery_revision !== revision) {
@@ -388,6 +438,11 @@ class DeliveryQueue {
                     throw new Error("stage2TestCooldown");
                 }
             }
+            const nextAttempt = config.type === "telegram"
+                ? await shared.nextAttempt(tx, envelope?.projectID, {
+                    monitor_id: monitorID, notification_id: notificationID, kind, event_key: eventKey,
+                }, this.now())
+                : this.now();
             const [id] = await tx("notification_delivery").insert({
                 user_id: userID,
                 notification_id: notificationID,
@@ -400,7 +455,7 @@ class DeliveryQueue {
                 attempts: 0,
                 created_at: this.now(),
                 updated_at: this.now(),
-                next_attempt_at: this.now(),
+                next_attempt_at: nextAttempt,
             });
             await escalation.arm(
                 tx,

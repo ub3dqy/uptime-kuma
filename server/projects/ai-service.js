@@ -444,9 +444,10 @@ function bucketDay(timezone) {
  * @param {object} request Project/kind/consent hash
  * @param {Function} guard Live guard
  * @param {object|null} automatic Internal event policy, never accepted from a socket payload
+ * @param {object|null} assistant Exact incident approved by an owner or the unattended policy
  * @returns {Promise<number>} Durable one-shot work
  */
-async function enqueue(userID, request, guard, automatic = null) {
+async function enqueue(userID, request, guard, automatic = null, assistant = null) {
     const kind = request.kind;
     if (!["probe", "diagnosis", "recovery"].includes(kind)) {
         throw problem("projectInvalid");
@@ -457,15 +458,24 @@ async function enqueue(userID, request, guard, automatic = null) {
     const hostPreview =
         kind === "recovery" && request.recoveryDriver === "site" ? await prepare(userID, request) : null;
     return R.knex.transaction(async (tx) => {
-        const scope = await permit(userID, id(request.projectID), kind === "probe" ? "admin" : "operator", tx);
+        const scope = await permit(userID, id(request.projectID), kind === "probe" || assistant ? "admin" : "operator", tx);
         const row = await tx("project_ai").where({ project_id: scope.id }).first();
-        if (row.revision !== request.revision || !row.secret_cipher || row.mode === "off" || !row.model) {
+        if (!row?.secret_cipher || (!assistant && row.revision !== request.revision) || row.mode === "off" || !row.model) {
             throw problem("projectAINotConnected");
         }
         if (kind !== "probe" && row.state !== "verified") {
             throw problem("projectAINeedProbe");
         }
         const day = bucketDay(scope.timezone);
+        if (assistant) {
+            if (!["diagnosis", "recovery"].includes(kind)) throw problem("projectInvalid");
+            const key = { project_id: scope.id, monitor_id: request.monitorID, incident_key: assistant.key };
+            const policy = await require("./incident-assistant").confirm(scope, request.monitorID, assistant, tx);
+            const existing = await tx("project_ai_job").where(key).first();
+            if (existing) return existing.id;
+            if (await tx("project_code_recovery").where(key).first()) return null;
+            if (policy) await require("./ai-automation").assistantBudget(tx, policy, day, 1);
+        }
         const count = await tx("project_ai_job")
             .where({ project_id: scope.id, bucket_day: day })
             .count({ n: "id" })
@@ -487,7 +497,7 @@ async function enqueue(userID, request, guard, automatic = null) {
         let evidence = evidenceFor(row, null);
         if (kind !== "probe") {
             const preview = await prepare(userID, request, tx, hostPreview?.evidence.recovery);
-            if (preview.hash !== request.evidenceHash) {
+            if (!assistant && preview.hash !== request.evidenceHash) {
                 throw problem("projectAIEvidenceChanged");
             }
             evidence = preview.evidence;
@@ -503,8 +513,9 @@ async function enqueue(userID, request, guard, automatic = null) {
             revision: row.revision,
             project_revision: scope.revision,
             kind,
-            trigger: automatic ? "automatic" : "manual",
-            automation_revision: automatic?.policyRevision || null,
+            trigger: automatic || assistant?.policyRevision != null ? "automatic" : "manual",
+            automation_revision: automatic?.policyRevision ?? assistant?.policyRevision ?? null,
+            ...(assistant ? { incident_key: assistant.key } : {}),
             status: "queued",
             bucket_day: day,
             input_json: JSON.stringify(evidence),
@@ -519,7 +530,9 @@ async function enqueue(userID, request, guard, automatic = null) {
         await audit(
             tx,
             scope,
-            automatic
+            assistant
+                ? "aiAssistantQueued"
+                : automatic
                 ? "aiAutomaticDiagnosisQueued"
                 : kind === "probe"
                   ? "aiProbeQueued"
@@ -570,7 +583,17 @@ async function cancelJob(userID, request, guard) {
 async function jobs(userID, projectID) {
     await permit(userID, projectID);
     const rows = await R.knex("project_ai_job").where({ project_id: projectID }).orderBy("id", "desc").limit(30);
-    const result = rows.map((row) => ({
+    const result = rows.map(publicJob);
+    await permit(userID, projectID);
+    return result;
+}
+
+/**
+ * @param {object} row Saved AI job
+ * @returns {object} Public result and review state, without source or credentials
+ */
+function publicJob(row) {
+    return {
         id: row.id,
         kind: row.kind,
         trigger: row.trigger,
@@ -580,13 +603,14 @@ async function jobs(userID, projectID) {
         createdAt: row.created_at,
         updatedAt: row.updated_at,
         errorCode: row.error_code,
+        fromAssistant: Boolean(row.incident_key),
+        incidentError: row.incident_error,
+        incidentPending: Boolean(row.incident_key && row.kind === "recovery" && !row.incident_finished_at && row.status === "completed"),
         result: row.code_result_cipher ? null : row.result_json ? JSON.parse(row.result_json) : null,
         usage: row.usage_json ? JSON.parse(row.usage_json) : null,
         recoveryTargetID: row.kind === "recovery" ? JSON.parse(row.input_json)?.recovery?.targetID || null : null,
         recoveryDriver: row.kind === "recovery" ? JSON.parse(row.input_json)?.recovery?.driver || "local" : null,
-    }));
-    await permit(userID, projectID);
-    return result;
+    };
 }
 
 /** One-shot bounded requests. A process interruption never silently repeats paid work. */
@@ -651,9 +675,12 @@ class AIWorker {
         let timer;
         const valid = async (db = R.knex) => {
             const scope = await permit(job.user_id, job.project_id, required, db);
-            if (["code_patch", "code_review"].includes(job.kind))
+            if (["code_select", "code_patch", "code_review"].includes(job.kind))
                 await require("./recovery").owner(job.user_id, job.project_id, db);
             await require("./ai-automation").validateJob(db, job, !started);
+            if (job.incident_key && !started)
+                await require("./incident-assistant").confirm(scope, job.monitor_id,
+                    { key: job.incident_key, policyRevision: job.automation_revision }, db);
             const row = await db("project_ai").where({ project_id: job.project_id, revision: job.revision }).first();
             const saved = await db("project_ai_job").where({ id: job.id }).first();
             if (
@@ -677,6 +704,13 @@ class AIWorker {
             timer = setTimeout(() => controller.abort(), row.timeout_seconds * 1000);
             const token = await bearer(row, controller.signal);
             await valid();
+            if (["code_select", "code_patch", "code_review"].includes(job.kind)) {
+                try {
+                    await require("./code-recovery").validateIncidentAI(job);
+                } catch {
+                    throw new AIError("changed");
+                }
+            }
             started = true;
             const evidence = job.code_input_cipher
                 ? getVault().open(job.project_id, job.code_input_cipher, "code")
@@ -759,6 +793,7 @@ module.exports = {
     enqueue,
     cancelJob,
     jobs,
+    publicJob,
     publicSettings,
     evidenceFor,
     bearer,

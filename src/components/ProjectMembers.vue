@@ -1,7 +1,10 @@
 <template>
     <section class="ws-project-panel" data-testid="project-members">
         <h2>{{ $t("projectMembers") }}</h2>
-        <p class="ws-channel-note">{{ $t("projectRolesHelp") }}</p>
+        <details class="pm-fold">
+            <summary>{{ $t("interfaceProjectRoles") }}</summary>
+            <p class="ws-channel-note">{{ $t("projectRolesHelp") }}</p>
+        </details>
         <p v-if="people.some((person) => person.installationAdmin)" class="ws-channel-note">
             {{ $t("projectInstallationAdminHelp") }}
         </p>

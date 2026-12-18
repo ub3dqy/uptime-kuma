@@ -2,32 +2,23 @@
     <section class="workspace-alerts-intro">
         <div class="ws-heading-row">
             <div>
-                <p class="ws-eyebrow">{{ $t("workspaceNavAlerts") }}</p>
                 <component :is="embedded ? 'h2' : 'h1'" class="ws-page-title">
                     {{ $t("workspaceNotificationTitle") }}
                 </component>
-                <p class="ws-subtitle">{{ $t("workspaceNotificationSubtitle") }}</p>
             </div>
         </div>
-        <div class="ws-alert-choices">
-            <article class="ws-channel-card">
+        <div class="ws-wizard-buttons">
+            <button type="button" class="ws-button ws-button-primary" @click="openWizard('smtp')">
                 <WorkspaceIcon name="mail" />
-                <h2>{{ $t("workspaceEmail") }}</h2>
-                <p>{{ $t("workspaceEmailHelp") }}</p>
-                <button type="button" class="ws-button ws-button-primary" @click="openWizard('smtp')">
-                    {{ $t("workspaceConnectEmail") }}
-                    <WorkspaceIcon name="arrow" />
-                </button>
-            </article>
-            <article class="ws-channel-card">
+                {{ $t("workspaceConnectEmail") }}
+            </button>
+            <button type="button" class="ws-button ws-button-primary" @click="openWizard('telegram')">
                 <WorkspaceIcon name="telegram" />
-                <h2>Telegram</h2>
-                <p>{{ $t("workspaceTelegramHelp") }}</p>
-                <button type="button" class="ws-button ws-button-primary" @click="openWizard('telegram')">
-                    {{ $t("workspaceConnectTelegram") }}
-                    <WorkspaceIcon name="arrow" />
-                </button>
-            </article>
+                {{ $t("workspaceConnectTelegram") }}
+            </button>
+            <button type="button" class="ws-button ws-button-quiet" @click="$refs.notificationDialog.show()">
+                {{ $t("workspaceOtherChannel") }}
+            </button>
         </div>
         <NotificationWizard
             v-if="wizardType"
@@ -38,9 +29,8 @@
             @close="wizardType = null"
             @saved="refreshDelivery"
         />
-        <p class="ws-channel-note">{{ $t("workspaceChannelHonesty") }}</p>
         <p v-if="deliveryError" role="status">{{ $t(deliveryError) }}</p>
-        <div class="notification-list my-4">
+        <div class="notification-list my-3">
             <h2 class="ws-channel-list-title">{{ $t("workspaceSavedChannels") }}</h2>
             <p v-if="!$root.notificationList.length" class="ws-subtitle">{{ $t("workspaceNoChannels") }}</p>
             <ul v-else class="list-group mb-3">
@@ -58,9 +48,6 @@
                     </button>
                 </li>
             </ul>
-            <button type="button" class="ws-button ws-button-quiet" @click="$refs.notificationDialog.show()">
-                {{ $t("workspaceOtherChannel") }}
-            </button>
         </div>
         <NotificationDialog ref="notificationDialog" />
         <DeliveryHistory />

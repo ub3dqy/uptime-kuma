@@ -14,7 +14,7 @@ body:
     id: version
     attributes:
       label: "Kuma version / Версия Kuma"
-      placeholder: "2.5.8-ub3dqy.preview.2"
+      placeholder: "2.5.8-ub3dqy.preview.4"
     validations:
       required: true
   - type: textarea

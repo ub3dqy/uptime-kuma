@@ -151,6 +151,10 @@ describe("Push monitor", () => {
         io = { to: () => ({ emit: () => {} }), sockets: { adapter: { rooms: new Map() } } };
 
         const app = express();
+        app.set(
+            "query parser",
+            require("../../server/uptime-kuma-server").UptimeKumaServer.getInstance().app.get("query parser")
+        );
         app.use(router);
         server = app.listen(0);
         port = server.address().port;
@@ -161,6 +165,22 @@ describe("Push monitor", () => {
         server.closeAllConnections();
         await new Promise((resolve) => server.close(resolve));
         await testDb.destroy();
+    });
+
+    test("repeated query parameters store one heartbeat using the first values", async () => {
+        await withPushMonitor("repeated-query", async (monitorID) => {
+            const response = await fetch(
+                `http://127.0.0.1:${port}/api/push/repeated-query?status=up&status=down&msg=FIRST&msg=SECOND&ping=1.8&ping=2`
+            );
+            assert.strictEqual(response.status, 200);
+            assert.strictEqual((await response.json()).ok, true);
+            const rows = await heartbeats(monitorID);
+            assert.strictEqual(rows.length, 1);
+            assert.strictEqual(rows[0].status, UP);
+            assert.strictEqual(rows[0].msg, "FIRST");
+            const beat = await R.findOne("heartbeat", "id=?", [rows[0].id]);
+            assert.strictEqual(Number(beat.ping), 1.8);
+        });
     });
 
     test("stores the first DOWN heartbeat as PENDING with retries = 1", async () => {

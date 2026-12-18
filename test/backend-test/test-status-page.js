@@ -45,6 +45,54 @@ describe("StatusPage", () => {
         });
     });
 
+    test("renderHTML updates the public page metadata, icons and manifest", async (context) => {
+        const status = {
+            title: "Сервис & сайт",
+            description: "**Все системы работают**",
+            slug: "service",
+            icon: "/service.png",
+        };
+        context.mock.method(StatusPage, "getStatusPageData", async () => ({ config: { slug: status.slug } }));
+        const template = `<!doctype html><html><head>
+            <title>Default</title><meta name="description" content="Default">
+            <link rel="icon" type="image/svg+xml" href="/default.svg">
+            <link rel="apple-touch-icon" href="/touch.png"><link rel="manifest" href="/manifest.json">
+        </head><body></body></html>`;
+        const html = await StatusPage.renderHTML(template, status);
+        assert.match(html, /<title>Сервис &amp; сайт<\/title>/);
+        assert.match(html, /<meta name="description" content="Все системы работают">/);
+        assert.match(html, /<meta property="og:title" content="Сервис &amp; сайт">/);
+        assert.match(html, /<meta property="og:description" content="Все системы работают">/);
+        assert.match(html, /<link rel="icon" href="\/service\.png">/);
+        assert.ok(!html.includes("apple-touch-icon"));
+        assert.ok(html.includes('href="/api/status-page/service/manifest.json"'));
+        assert.strictEqual(html.match(/<script id="preload-data"/g)?.length, 1);
+        const preload = html.indexOf("window.preloadData =");
+        assert.ok(preload > html.indexOf("<head>") && preload < html.indexOf("</head>"));
+    });
+
+    test("renderHTML keeps text, analytics and preload data in their original contexts", async (context) => {
+        const status = {
+            title: 'R&D "Тест" <статус>',
+            slug: "demo",
+            analyticsType: "umami",
+            analyticsId: "demo-id",
+            analyticsScriptUrl: "https://example.invalid/stats.js",
+        };
+        context.mock.method(StatusPage, "getStatusPageData", async () => ({ text: "</script> & привет" }));
+        const template = '<head><title>Old</title><link rel="apple-touch-icon" href="/touch.png"></head>' +
+            '<body><svg><title>Logo</title></svg><div id="app"></div></body>';
+        const html = await StatusPage.renderHTML(template, status);
+        assert.ok(html.includes('<title>R&amp;D "Тест" &lt;статус&gt;</title>'));
+        assert.ok(html.includes('content="R&amp;D &quot;Тест&quot; &lt;статус&gt;"'));
+        assert.ok(html.includes('<svg><title>Logo</title></svg>'));
+        assert.ok(html.includes('rel="apple-touch-icon"'));
+        assert.ok(html.includes('data-website-id="demo-id"'));
+        assert.ok(html.includes('src="https://example.invalid/stats.js"'));
+        assert.strictEqual(html.match(/<\/script>/g)?.length, 2);
+        assert.ok(html.includes("<\\/script>"));
+    });
+
     describe("renderRSS()", () => {
         const MOCK_FEED_URL = "http://localhost:3001/status/test";
 

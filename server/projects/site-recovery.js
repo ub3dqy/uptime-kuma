@@ -297,14 +297,35 @@ async function overview(userID, projectID) {
 }
 
 /**
+ * @param {object} db Transaction holding the project lock
+ * @param {object} target Saved limits for this installed recipe
+ * @returns {Promise<void>} Ensure the same safe attempt limits for both approval paths
+ */
+async function checkAttempt(db, target) {
+    if (target.blocked_at || target.last_action_at > Date.now() - 1800000) throw problem("projectRecoveryBlocked");
+    const attempts = await db("project_site_recovery")
+        .where({ project_id: target.project_id, target_id: target.target_id })
+        .where("approved_at", ">", Date.now() - 86400000)
+        .count({ n: "id" }).first();
+    if (Number(attempts.n) >= 3) throw problem("projectRecoveryRateLimit");
+}
+
+/**
  * @param {number} userID Operator
  * @param {object} request Completed AI proposal
  * @param {Function} guard Login
- * @returns {Promise<object>} Exact expiring plan; no server change
+ * @param {boolean} start True only for a retained one-click or full-mode authorization
+ * @returns {Promise<object>} Exact expiring plan or authorized queued action
  */
-async function createPlan(userID, request, guard) {
+async function createPlan(userID, request, guard, start = false) {
     const scope = await permit(userID, id(request.projectID), "operator");
     const { job, evidence } = await source(scope, request.aiJobID);
+    if (start) {
+        if (!job.incident_key || job.user_id !== userID || scope.owner_id !== userID || scope.role !== "admin")
+            throw problem("projectRecoveryOwnerOnly");
+        await worker.start();
+        if (!worker.ready) throw problem("projectRecoveryExecutor");
+    }
     const value = await context(scope, job.monitor_id, evidence.recovery.targetID);
     await sameIncident(value, evidence);
     const peek = await client.request(value.target, "inspect");
@@ -342,13 +363,20 @@ async function createPlan(userID, request, guard) {
             .where({ project_id: scope.id, target_id: value.target.id })
             .first();
         if (target.open_id || target.blocked_at) throw problem("projectRecoveryBlocked");
+        if (start) {
+            await checkAttempt(tx, target);
+            const code = require("./code-recovery");
+            if (await tx("project_code_recovery").where({ project_id: scope.id }).whereIn("status", [...code.working, "planned"]).first())
+                throw problem("projectAIBusy");
+        }
         const [recoveryID] = await tx("project_site_recovery").insert({
             project_id: scope.id,
             monitor_id: job.monitor_id,
             ai_job_id: job.id,
             target_id: value.target.id,
             remote_id: randomBytes(16).toString("hex"),
-            status: "planned",
+            status: start ? "queued" : "planned",
+            ...(start ? { approved_by: userID, approved_at: Date.now() } : {}),
             created_by: userID,
             project_revision: scope.revision,
             plan_json: JSON.stringify(plan),
@@ -360,11 +388,11 @@ async function createPlan(userID, request, guard) {
         await tx("project_site_recovery_target")
             .where({ project_id: scope.id, target_id: value.target.id })
             .update({ open_id: recoveryID });
-        await audit(tx, current, "siteRecoveryPlanned", recoveryID);
+        await audit(tx, current, start ? "siteRecoveryIncidentAuthorized" : "siteRecoveryPlanned", recoveryID);
         await guard(tx);
         return recoveryID;
     });
-    await notify(savedID);
+    if (!start) await notify(savedID);
     return publicJob(await R.knex("project_site_recovery").where({ id: savedID }).first());
 }
 
@@ -406,14 +434,8 @@ async function approve(userID, request, guard) {
         const target = await tx("project_site_recovery_target")
             .where({ project_id: scope.id, target_id: row.target_id })
             .first();
-        if (target.open_id !== row.id || target.blocked_at || target.last_action_at > Date.now() - 1800000)
-            throw problem("projectRecoveryBlocked");
-        const attempts = await tx("project_site_recovery")
-            .where({ project_id: scope.id, target_id: row.target_id })
-            .where("approved_at", ">", Date.now() - 86400000)
-            .count({ n: "id" })
-            .first();
-        if (Number(attempts.n) >= 3) throw problem("projectRecoveryRateLimit");
+        if (target?.open_id !== row.id) throw problem("projectRecoveryBlocked");
+        await checkAttempt(tx, target);
         await tx("project_site_recovery")
             .where({ id: row.id, status: "planned" })
             .update({
@@ -674,7 +696,9 @@ class SiteRecoveryWorker {
         const scope = await legacy.owner(row.approved_by, row.project_id);
         if (saved.cancel_requested || scope.revision !== row.project_revision)
             throw problem("projectRecoveryCancelled");
-        const { evidence } = await source(scope, row.ai_job_id);
+        const { job, evidence } = await source(scope, row.ai_job_id);
+        if (job.incident_key && job.automation_revision != null)
+            await require("./ai-automation").assistantPolicy(scope, job.automation_revision);
         const value = await context(scope, row.monitor_id, row.target_id);
         await sameIncident(value, evidence);
         if (json(row.plan_json).targetFingerprint !== value.target.fingerprint) throw problem("projectRecoveryDrift");

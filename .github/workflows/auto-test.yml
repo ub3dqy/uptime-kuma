@@ -21,7 +21,7 @@ jobs:
       matrix:
         os: [macos-latest, ubuntu-22.04, windows-latest, ubuntu-22.04-arm]
         # See supported Node.js release schedule at https://nodejs.org/en/about/releases/
-        node: [24.22.3]
+        node: [24.24.0]
 
     steps:
       - run: git config --global core.autocrlf false # Mainly for Windows
@@ -37,13 +37,13 @@ jobs:
       #          key: node-modules-${{ runner.os }}-node${{ matrix.node }}-${{ hashFiles('**/package-lock.json') }}
 
       - name: Use Node.js ${{ matrix.node }}
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: ${{ matrix.node }}
           package-manager-cache: false
 
       - name: Install pinned npm
-        run: npm install --global --ignore-scripts --no-fund --no-audit --min-release-age=14 npm@12.2.1
+        run: npm install --global --ignore-scripts --no-fund --no-audit --min-release-age=14 npm@12.2.3
 
       - run: npm clean-install --no-fund
 
@@ -76,12 +76,12 @@ jobs:
       #          key: node-modules-${{ runner.os }}-node${{ matrix.node }}-${{ hashFiles('**/package-lock.json') }}
 
       - name: Setup Node.js
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: "24.22.3"
+          node-version: "24.24.0"
           package-manager-cache: false
       - name: Install pinned npm
-        run: npm install --global --ignore-scripts --no-fund --no-audit --min-release-age=14 npm@12.2.1
+        run: npm install --global --ignore-scripts --no-fund --no-audit --min-release-age=14 npm@12.2.3
 
       - run: npm clean-install --no-fund
       - run: npm run lint:prod
@@ -104,12 +104,12 @@ jobs:
       #          key: node-modules-${{ runner.os }}-node${{ matrix.node }}-${{ hashFiles('**/package-lock.json') }}
 
       - name: Setup Node.js
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: "24.22.3"
+          node-version: "24.24.0"
           package-manager-cache: false
       - name: Install pinned npm
-        run: npm install --global --ignore-scripts --no-fund --no-audit --min-release-age=14 npm@12.2.1
+        run: npm install --global --ignore-scripts --no-fund --no-audit --min-release-age=14 npm@12.2.3
 
       - run: npm clean-install --no-fund
 

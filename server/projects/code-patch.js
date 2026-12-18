@@ -36,6 +36,41 @@ function allowedPath(value) {
 }
 
 /**
+ * @param {object[]} files Installer-approved candidates
+ * @returns {object} Structured source selection without any commands or arbitrary paths
+ */
+function selectionSchema(files) {
+    return {
+        type: "object",
+        additionalProperties: false,
+        properties: {
+            paths: { type: "array", items: { type: "string", enum: files.map((file) => file.path) } },
+        },
+        required: ["paths"],
+    };
+}
+
+/**
+ * @param {object} value Model response
+ * @param {object[]} files Exact candidates sent to the model
+ * @returns {object} At most four distinct paths, or an empty selection
+ * @throws {AIError} Malformed selection or a path outside the supplied list
+ */
+function validateSelection(value, files) {
+    const candidates = new Set(files.map((file) => file.path));
+    if (
+        !value ||
+        Object.keys(value).join(",") !== "paths" ||
+        !Array.isArray(value.paths) ||
+        value.paths.length > 4 ||
+        new Set(value.paths).size !== value.paths.length ||
+        value.paths.some((path) => !allowedPath(path) || !candidates.has(path))
+    )
+        throw new AIError("response");
+    return value;
+}
+
+/**
  * @param {object} source Exact consented windows
  * @returns {object} Closed structured proposal, preserving the project's selected model
  */
@@ -226,4 +261,4 @@ function validateReview(value) {
     return value;
 }
 
-module.exports = { allowedPath, schema, reviewSchema, validate, validateReview, hash, canonical };
+module.exports = { allowedPath, selectionSchema, validateSelection, schema, reviewSchema, validate, validateReview, hash, canonical };

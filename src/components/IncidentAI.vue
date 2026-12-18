@@ -3,14 +3,45 @@
         <div class="pm-ai-heading">
             <span class="pm-ai-emblem"><WorkspaceIcon name="sparkles" /></span>
             <div>
-                <p class="ws-eyebrow">{{ $t("premiumPersonalAI") }}</p>
-                <h3>{{ $t("premiumAIIncidentTitle") }}</h3>
+                <h3>{{ $t("assistantIncidentTitle") }}</h3>
             </div>
         </div>
         <p v-if="error" class="ws-form-error" role="alert">{{ $t(error) }}</p>
         <p v-if="!loaded" class="ws-channel-note">{{ $t("premiumAILoading") }}</p>
         <template v-else>
-            <p class="ws-channel-note">{{ $t("premiumAIIncidentHelp") }}</p>
+            <div v-if="assistant" data-testid="incident-code-repair">
+                <template v-if="assistant.incidentKey && !assistant.automatic">
+                    <button
+                        class="ws-button ws-button-primary"
+                        type="button"
+                        :disabled="busy || !verified"
+                        @click="startRepair"
+                    >
+                        {{ $t("codeRecoveryIncidentStart") }}
+                    </button>
+                    <p class="ws-channel-note">
+                        {{ $t(verified ? "assistantIncidentConsent" : "assistantConnectionNeeded") }}
+                    </p>
+                </template>
+                <p v-else-if="assistant.incidentKey && assistant.automatic" class="ws-channel-note" role="status">
+                    {{ $t("assistantWaitingAutomatic") }}
+                </p>
+                <div
+                    v-if="assistant.code || assistant.action"
+                    class="pm-ai-progress"
+                    role="status"
+                    data-testid="incident-code-repair-result"
+                >
+                    <span>{{ $t(repairStatus) }}</span>
+                    <span v-if="repairJob.errorCode">{{ $t(repairJob.errorCode) }}</span>
+                </div>
+                <p v-if="assistant.analysis?.incidentPending" class="ws-channel-note" role="status">
+                    {{ $t("assistantCheckingAction") }}
+                </p>
+                <p v-if="assistant.analysis?.incidentError" class="ws-channel-note" role="status">
+                    {{ $t(assistant.analysis.incidentError) }}
+                </p>
+            </div>
             <div v-if="pending" class="pm-ai-progress" role="status">
                 <span class="pm-progress-orbit" />
                 <span>{{ $t(`projectAIJob_${pending.status}`) }}</span>
@@ -20,7 +51,12 @@
                     {{ formatTime(latest.createdAt) }} · {{ $t(`projectAIJob_${latest.status}`) }}
                 </p>
                 <p v-if="latest.errorCode">{{ $t(`projectAIError_${latest.errorCode}`) }}</p>
-                <template v-if="latest.result">
+                <p v-if="latest.result?.hypotheses?.[0]">
+                    <strong>{{ $t("assistantPossibleCause") }}</strong>
+                    {{ latest.result.hypotheses[0].explanation }}
+                </p>
+                <details v-if="latest.result" class="pm-fold pm-fold-inner">
+                    <summary>{{ $t("assistantAnalysisDetails") }}</summary>
                     <h4>{{ $t("projectAIFacts") }}</h4>
                     <ul>
                         <li v-for="(fact, index) in latest.result.facts" :key="index">{{ fact }}</li>
@@ -42,12 +78,14 @@
                             <li v-for="(item, index) in latest.result.limitations" :key="index">{{ item }}</li>
                         </ul>
                     </details>
-                </template>
+                </details>
             </article>
-            <p v-else-if="!pending" class="pm-ai-empty">
+            <p v-else-if="!pending && !assistant?.incidentKey && !assistant?.code" class="pm-ai-empty">
                 {{ $t(verified ? "premiumAINoExplanation" : "premiumAINeedsConnection") }}
             </p>
-            <template v-if="verified && canDiagnose">
+            <template
+                v-if="verified && canDiagnose && !assistant?.incidentKey && !assistant?.code && !assistant?.analysis"
+            >
                 <button
                     v-if="!preview"
                     type="button"
@@ -91,12 +129,6 @@
                     {{ $t(verified ? "premiumAISettings" : "premiumAIConnect") }}
                     <WorkspaceIcon name="arrow" />
                 </router-link>
-                <router-link
-                    :to="{ path: `/projects/${resolvedID}`, query: { check: String(monitorId), section: 'recovery' } }"
-                >
-                    {{ $t("premiumSafeRecovery") }}
-                    <WorkspaceIcon name="shield" />
-                </router-link>
             </div>
         </template>
     </aside>
@@ -117,6 +149,7 @@ export default {
             role: null,
             verified: false,
             jobs: [],
+            assistant: null,
             preview: null,
             loaded: false,
             busy: false,
@@ -131,10 +164,26 @@ export default {
             return ["admin", "operator"].includes(this.role);
         },
         pending() {
+            if (this.assistant?.analysis && ["queued", "running"].includes(this.assistant.analysis.status))
+                return this.assistant.analysis;
+            if (this.assistant?.incidentKey || this.assistant?.code) return null;
             return this.jobs.find((job) => ["queued", "running"].includes(job.status));
         },
         latest() {
+            if (this.assistant?.analysis) return this.pending ? null : this.assistant.analysis;
+            if (this.assistant?.incidentKey || this.assistant?.code) return null;
             return this.jobs.find((job) => !["queued", "running"].includes(job.status));
+        },
+        repairJob() {
+            return this.assistant?.code || this.assistant?.action;
+        },
+        repairStatus() {
+            const status = this.repairJob?.status;
+            if (this.assistant?.code)
+                return status === "rollback_unhealthy"
+                    ? "codeRecoveryIncidentRollbackUnhealthy"
+                    : `codeRecoveryStatus_${status}`;
+            return `projectRecoveryStatus_${status}`;
         },
     },
     watch: {
@@ -175,6 +224,7 @@ export default {
             this.role = null;
             this.verified = false;
             this.jobs = [];
+            this.assistant = null;
             this.preview = null;
             this.loaded = false;
             this.busy = false;
@@ -197,12 +247,24 @@ export default {
                 if (!snapshot.monitors.some((monitor) => monitor.id === this.monitorId))
                     throw new Error("projectAccessDenied");
                 const { jobs } = await projectRequest(this.$root, "projectAIJobs", { projectID });
-                if (generation !== this.generation) return;
+                let assistant = null;
+                if (snapshot.project.role === "admin") {
+                    try {
+                        ({ assistant } = await projectRequest(this.$root, "projectAssistantGet", {
+                            projectID,
+                            monitorID: this.monitorId,
+                        }));
+                    } catch (error) {
+                        if (!["projectAccessDenied", "projectBusy"].includes(error.message)) throw error;
+                    }
+                }
+                if (generation !== this.generation || this.busy) return;
                 if (this.role && this.role !== snapshot.project.role) this.preview = null;
                 this.resolvedID = projectID;
                 this.role = snapshot.project.role;
                 this.verified = snapshot.ai.state === "verified";
                 this.jobs = jobs.filter((job) => job.kind === "diagnosis" && job.monitorID === this.monitorId);
+                this.assistant = assistant;
                 this.loaded = true;
                 this.error = "";
             } catch (error) {
@@ -241,6 +303,15 @@ export default {
         /** @returns {Promise<void>} Show exact evidence for this check. */
         async prepare() {
             this.preview = await this.act("projectAIPrepare", { monitorID: this.monitorId });
+        },
+        /** @returns {Promise<void>} Authorize the displayed repair once and show its durable progress. */
+        async startRepair() {
+            if (!this.assistant?.incidentKey) return;
+            const result = await this.act("projectAssistantStart", {
+                monitorID: this.monitorId,
+                incidentKey: this.assistant.incidentKey,
+            });
+            if (result) this.assistant = result.assistant;
         },
         /** @returns {Promise<void>} Request only the evidence explicitly reviewed by the owner. */
         async diagnose() {

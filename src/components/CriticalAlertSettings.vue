@@ -8,9 +8,9 @@
         </div>
         <div class="ws-wizard-fields">
             <label>
-                {{ $t("workspaceService") }}
+                {{ $t("Monitor") }}
                 <select v-model.number="monitorID" class="form-select" required :disabled="busy" @change="selectRule">
-                    <option :value="null" disabled>{{ $t("criticalAlertChooseMonitor") }}</option>
+                    <option :value="null" disabled>{{ $t("Select a monitor") }}</option>
                     <option v-for="monitor in checks" :key="monitor.id" :value="monitor.id">{{ monitor.name }}</option>
                 </select>
             </label>

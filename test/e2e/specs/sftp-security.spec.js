@@ -24,7 +24,7 @@ test("SFTP requires a host fingerprint and preserves it across creation and edit
         expect(await field.evaluate((input) => input.checkValidity())).toBe(true);
         await page.getByTestId("save-button").click();
         await page.waitForURL("/dashboard/*");
-        await page.getByRole("link", { name: "Edit", exact: true }).click();
+        await page.getByRole("link", { name: "Check settings", exact: true }).click();
         await expect(page.locator("#ssh_host_key_fingerprint")).toHaveValue(fingerprint);
         const replacement = "SHA256:" + Buffer.alloc(32, 4).toString("base64").replace(/=$/, "");
         await page.locator("#ssh_host_key_fingerprint").fill(replacement);

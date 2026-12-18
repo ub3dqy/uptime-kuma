@@ -4,8 +4,7 @@ const { execFile } = require("node:child_process");
 const { promisify } = require("node:util");
 const fs = require("node:fs/promises");
 const path = require("node:path");
-const { pipeline } = require("node:stream/promises");
-const { Readable } = require("node:stream");
+const { createReadStream } = require("node:fs");
 const tar = require("tar");
 const protobuf = require("protobufjs");
 const NotificationProvider = require("../../server/notification-providers/notification-provider");
@@ -14,6 +13,56 @@ const net = require("node:net");
 const { createRequire } = require("node:module");
 
 describe("Security dependency regressions", () => {
+    test("Nostr preserves private wrapped notifications and rejects a different recipient key", () => {
+        const { generateSecretKey, getPublicKey, nip59, verifyEvent } = require("nostr-tools");
+        const sender = generateSecretKey();
+        const recipient = generateSecretKey();
+        const content = "Локальная проверка личного уведомления";
+        const event = {
+            kind: 14,
+            created_at: 1700000000,
+            tags: [["p", getPublicKey(recipient)]],
+            content,
+        };
+        const wrapped = nip59.wrapEvent(event, sender, getPublicKey(recipient));
+        assert.equal(verifyEvent(wrapped), true);
+        assert.notEqual(wrapped.pubkey, getPublicKey(sender));
+        const decoded = nip59.unwrapEvent(wrapped, recipient);
+        assert.equal(decoded.content, content);
+        assert.equal(decoded.pubkey, getPublicKey(sender));
+        assert.throws(() => nip59.unwrapEvent(wrapped, generateSecretKey()));
+    });
+
+    test("GameDig preserves Farming Simulator XML responses with the patched parser", async () => {
+        const location = require.resolve("gamedig");
+        const protocolUrl = require("node:url").pathToFileURL(
+            path.join(path.dirname(location), "../protocols/farmingsimulator.js")
+        ).href;
+        const { default: FarmingSimulator } = await import(protocolUrl);
+        const protocol = new FarmingSimulator();
+        protocol.options = { host: "127.0.0.1", port: 8080, token: "local-fixture" };
+        protocol.request = async () => `
+            <Server name="Local test" mapName="Test map" version="25">
+                <Slots numUsed="1" capacity="4">
+                    <Player isUsed="true" isAdmin="false" uptime="42" x="1" y="2" z="3">Player One</Player>
+                    <Player isUsed="false" isAdmin="false">Unused</Player>
+                </Slots>
+                <Mods>
+                    <Mod name="fixture" author="Local" version="1" hash="fixture-hash">Fixture mod</Mod>
+                    <Mod name="second" author="Local" version="2" hash="other-hash">Second mod</Mod>
+                </Mods>
+            </Server>`;
+        const state = { players: [] };
+        await protocol.run(state);
+        assert.equal(state.name, "Local test");
+        assert.equal(state.numplayers, 1);
+        assert.equal(state.maxplayers, 4);
+        assert.equal(state.players[0].name, "Player One");
+        assert.equal(state.players[0].uptime, 42);
+        assert.equal(state.raw.mods.length, 2);
+        assert.equal(state.raw.mods[0].short_name, "fixture");
+    });
+
     test("release HTTP client preserves requests through an authenticated proxy", async (context) => {
         const consumer = createRequire(path.join(__dirname, "../../node_modules/@actions/github/package.json"));
         const { fetch, ProxyAgent } = consumer("undici");
@@ -96,6 +145,30 @@ describe("Security dependency regressions", () => {
         assert.deepEqual(type.toObject(type.decode(encoded)), { value: "Норма" });
     });
 
+    test("frontend release unpacking accepts the built tree only", async (context) => {
+        const { extractRelease } = require("../../extra/download-dist");
+        const parent = path.resolve(__dirname, "../../private");
+        await fs.mkdir(parent, { recursive: true });
+        const folder = await fs.mkdtemp(path.join(parent, "release-check-"));
+        context.after(async () => {
+            assert.equal(path.dirname(folder), parent);
+            assert.ok(path.basename(folder).startsWith("release-check-"));
+            await fs.rm(folder, { recursive: true, force: true, maxRetries: 4, retryDelay: 100 });
+        });
+        const target = path.join(folder, "target");
+        await fs.mkdir(target);
+        await fs.mkdir(path.join(folder, "dist"));
+        await fs.writeFile(path.join(folder, "dist/index.html"), "fixture");
+        await fs.writeFile(path.join(folder, "other.txt"), "not part of the build");
+        await extractRelease(tar.create({ cwd: folder, gzip: true }, ["dist"]), target);
+        assert.equal(await fs.readFile(path.join(target, "dist/index.html"), "utf8"), "fixture");
+        await assert.rejects(
+            extractRelease(tar.create({ cwd: folder, gzip: true }, ["dist", "other.txt"]), target),
+            /Unexpected entry/
+        );
+        await assert.rejects(fs.stat(path.join(target, "other.txt")), { code: "ENOENT" });
+    });
+
     test("tar preserves file and stream extraction and refuses explosive decompression", async (context) => {
         const parent = path.resolve(__dirname, "../../private");
         await fs.mkdir(parent, { recursive: true });
@@ -112,10 +185,10 @@ describe("Security dependency regressions", () => {
         await fs.writeFile(path.join(source, "check.txt"), "Обычный архив");
         const archive = path.join(directory, "normal.tar.gz");
         await tar.create({ cwd: source, gzip: true, file: archive }, ["check.txt"]);
-        tar.extract({ file: archive, cwd: target, sync: true });
+        tar.extractSync({ file: archive, cwd: target });
         assert.equal(await fs.readFile(path.join(target, "check.txt"), "utf8"), "Обычный архив");
         await fs.unlink(path.join(target, "check.txt"));
-        await pipeline(require("node:fs").createReadStream(archive), tar.extract({ cwd: target }));
+        await tar.extract({ input: createReadStream(archive), cwd: target });
         assert.equal(await fs.readFile(path.join(target, "check.txt"), "utf8"), "Обычный архив");
 
         // The fixture is capped at 4 MiB even if the guard regresses.
@@ -125,7 +198,7 @@ describe("Security dependency regressions", () => {
             compressed.push(chunk);
         }
         await assert.rejects(
-            pipeline(Readable.from(compressed), tar.extract({ cwd: target })),
+            tar.extract({ input: compressed, cwd: target }),
             /decompression ratio exceeded/
         );
     });

@@ -1,6 +1,7 @@
 const { MonitorType } = require("./monitor-type");
-const { log, UP, assertJsonataEnabled, evaluateJsonata } = require("../../src/util");
+const { log, UP } = require("../../src/util");
 const mqtt = require("mqtt");
+const { assertJsonataEnabled, jsonataSandbox } = require("../jsonata-sandbox");
 const { ConditionVariable } = require("../monitor-conditions/variables");
 const { defaultStringOperators, defaultNumberOperators } = require("../monitor-conditions/operators");
 const { ConditionExpressionGroup } = require("../monitor-conditions/expression");
@@ -75,7 +76,7 @@ class MqttMonitorType extends MonitorType {
      */
     async checkJsonQuery(monitor, heartbeat, receivedMessage) {
         const parsedMessage = JSON.parse(receivedMessage);
-        const result = await evaluateJsonata(monitor.jsonPath, parsedMessage);
+        const result = await jsonataSandbox(monitor.jsonPath, parsedMessage);
 
         if (result?.toString() === monitor.expectedValue) {
             heartbeat.msg = "Message received, expected value is found";
@@ -102,8 +103,8 @@ class MqttMonitorType extends MonitorType {
             assertJsonataEnabled();
             try {
                 const parsedMessage = JSON.parse(receivedMessage);
-                jsonValue = await evaluateJsonata(monitor.jsonPath, parsedMessage);
-            } catch (e) {
+                jsonValue = await jsonataSandbox(monitor.jsonPath, parsedMessage);
+            } catch {
                 // JSON parsing failed, jsonValue remains null
             }
         }
@@ -136,19 +137,23 @@ class MqttMonitorType extends MonitorType {
         return new Promise((resolve, reject) => {
             const { port, username, password, websocketPath, interval = 20 } = options;
 
+            // MQTT encodes these fields with an unsigned two-byte length, measured in UTF-8 bytes.
+            for (const [field, value] of Object.entries({ topic, username, password })) {
+                if (field !== "topic" && (value === undefined || value === null)) {
+                    continue;
+                }
+                if (typeof value !== "string" || Buffer.byteLength(value, "utf8") > 65535) {
+                    throw new Error("Invalid MQTT " + field);
+                }
+            }
+            if (!topic || topic.includes("\0") || username?.includes("\0")) {
+                throw new Error("Invalid MQTT topic or username");
+            }
+
             // Adds MQTT protocol to the hostname if not already present
             if (!/^(?:http|mqtt|ws)s?:\/\//.test(hostname)) {
                 hostname = "mqtt://" + hostname;
             }
-
-            const timeoutID = setTimeout(
-                () => {
-                    log.debug(this.name, "MQTT timeout triggered");
-                    client.end();
-                    reject(new Error("Timeout, Message not received"));
-                },
-                interval * 1000 * 0.8
-            );
 
             // Construct the URL based on protocol
             let mqttUrl = `${hostname}:${port}`;
@@ -160,13 +165,24 @@ class MqttMonitorType extends MonitorType {
                 }
             }
 
-            log.debug(this.name, `MQTT connecting to ${mqttUrl}`);
+            log.debug(this.name, "MQTT connecting");
 
-            let client = mqtt.connect(mqttUrl, {
+            const client = mqtt.connect(mqttUrl, {
+                protocolVersion: 4,
+                reconnectPeriod: 0,
                 username,
                 password,
                 clientId: "uptime-kuma_" + Math.random().toString(16).substr(2, 8),
             });
+
+            const timeoutID = setTimeout(
+                () => {
+                    log.debug(this.name, "MQTT timeout triggered");
+                    client.end();
+                    reject(new Error("Timeout, Message not received"));
+                },
+                interval * 1000 * 0.8
+            );
 
             client.on("connect", () => {
                 log.debug(this.name, "MQTT connected");
@@ -175,7 +191,7 @@ class MqttMonitorType extends MonitorType {
                     client.subscribe(topic, () => {
                         log.debug(this.name, "MQTT subscribed to topic");
                     });
-                } catch (e) {
+                } catch {
                     client.end();
                     clearTimeout(timeoutID);
                     reject(new Error("Cannot subscribe topic"));

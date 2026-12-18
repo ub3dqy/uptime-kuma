@@ -188,6 +188,9 @@ const server = http.createServer(async (request, response) => {
                     reason: "Учебное предложение: вернуть разрешённые настройки выбранного приложения и проверить результат.",
                 };
             }
+            if (payload.text?.format?.name === "incident_code_selection") {
+                answer = { paths: ["lib/availability.cjs"] };
+            }
             if (payload.text?.format?.name === "code_patch_proposal") {
                 const prefix = "Explain only this saved monitoring evidence: ";
                 const evidence = JSON.parse(payload.input[0].content.slice(prefix.length));
